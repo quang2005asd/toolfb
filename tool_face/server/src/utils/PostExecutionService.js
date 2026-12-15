@@ -447,13 +447,10 @@ async function executePublishPost(postId) {
 
     let addCommentToQueueFn = null;
     try {
-      const cq = require('../../../queues/comment.queue') || require('../../queues/comment.queue');
+      const cq = require('../../queues/comment.queue');
       addCommentToQueueFn = cq.addCommentToQueue;
     } catch (_) {
-      try {
-        const cq2 = require('../../queues/comment.queue');
-        addCommentToQueueFn = cq2.addCommentToQueue;
-      } catch (__) {}
+      // Hàng đợi bình luận không khả dụng (ví dụ chạy không có Redis): bỏ qua, bình luận sẽ được xử lý sau
     }
 
     const comments = commentQuery.recordset || [];

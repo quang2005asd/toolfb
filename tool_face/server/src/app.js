@@ -222,7 +222,20 @@ app.get('/api/auth/status', (_req, res) => {
 });
 
 // Kiểm tra tài khoản (tên đăng nhập hoặc Gmail) đã tồn tại chưa — dùng cho form đăng nhập / đăng ký
+// Giới hạn số lần dò tài khoản (tên đăng nhập / Gmail) cho mỗi IP: 30 lần / phút
+const accountCheckHits = new Map();
+function accountCheckLimited(ip) {
+  const now = Date.now();
+  const entry = accountCheckHits.get(ip) || { start: now, count: 0 };
+  if (now - entry.start > 60 * 1000) { entry.start = now; entry.count = 0; }
+  entry.count += 1;
+  accountCheckHits.set(ip, entry);
+  if (accountCheckHits.size > 5000) accountCheckHits.clear();
+  return entry.count > 30;
+}
+
 app.get('/api/auth/check-account', async (req, res) => {
+  if (accountCheckLimited(req.ip)) return res.status(429).json({ success: false, message: 'Bạn thử quá nhiều lần. Vui lòng đợi một phút.' });
   const identifier = typeof req.query.identifier === 'string' ? req.query.identifier.trim() : '';
   if (!identifier) return res.status(400).json({ success: false, message: 'Thiếu tên đăng nhập hoặc Gmail.' });
   try {
@@ -2512,12 +2525,21 @@ app.post('/api/posts', requireAuth, async (req, res) => {
   }
 });
 
+// Đồng bộ trạng thái các bài đã hẹn trực tiếp trên Facebook (đưa về 'published' khi đã qua giờ).
+// Trước đây chạy UPDATE ở mỗi lần tải danh sách/thống kê (trang tự làm mới mỗi 10 giây); nay tối đa 1 lần / 60 giây.
+let lastFbScheduledSyncAt = 0;
+async function syncFbScheduledPublishedStatus(pool) {
+  if (Date.now() - lastFbScheduledSyncAt < 60 * 1000) return;
+  lastFbScheduledSyncAt = Date.now();
+  await pool.request().query("UPDATE Posts SET status = 'published', published_at = COALESCE(published_at, scheduled_at, SYSUTCDATETIME()), updated_at = SYSUTCDATETIME() WHERE status IN ('pending', 'scheduled') AND facebook_post_id IS NOT NULL AND scheduled_at <= SYSUTCDATETIME();").catch((error) => console.warn('[Post status sync]', error.message));
+}
+
 app.get('/api/posts', requireAuth, async (req, res) => {
   try {
     await ensurePostOwnershipSchema();
     const pool = await getPool();
     // Tự động đồng bộ trạng thái 'published' cho các bài đã lên lịch trực tiếp trên Facebook khi đã qua thời gian đăng
-    await pool.request().query("UPDATE Posts SET status = 'published', published_at = COALESCE(published_at, scheduled_at, SYSUTCDATETIME()), updated_at = SYSUTCDATETIME() WHERE status IN ('pending', 'scheduled') AND facebook_post_id IS NOT NULL AND scheduled_at <= SYSUTCDATETIME();").catch(() => {});
+    await syncFbScheduledPublishedStatus(pool);
 
     const pageValue = Number.parseInt(req.query.page, 10);
     const limitValue = Number.parseInt(req.query.limit, 10);
@@ -2588,7 +2610,7 @@ app.get('/api/posts/stats', requireAuth, async (req, res) => {
     await ensurePostOwnershipSchema();
     const pool = await getPool();
     // Tự động đồng bộ trạng thái 'published' cho các bài đã lên lịch trực tiếp trên Facebook
-    await pool.request().query("UPDATE Posts SET status = 'published', published_at = COALESCE(published_at, scheduled_at, SYSUTCDATETIME()), updated_at = SYSUTCDATETIME() WHERE status IN ('pending', 'scheduled') AND facebook_post_id IS NOT NULL AND scheduled_at <= SYSUTCDATETIME();").catch(() => {});
+    await syncFbScheduledPublishedStatus(pool);
 
     const request = pool.request();
     const where = `WHERE ${applyPostScope(req, request)}`;

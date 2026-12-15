@@ -10,26 +10,15 @@ const { getSettings } = require('./SettingsService');
 
 // Danh sách các key Gemini (ưu tiên gọi đầu tiên, ổn định và tốc độ cao)
 const DEFAULT_GEMINI_KEYS = [
-  'AIzaSyDdHCZ2mXI98ANGYvgTv5Q3yg-xttqK0qc',
-  'AIzaSyC10G4P3lH-Gnxc9ed_VPFhvzrgFjidITg',
   ...(process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY || '')
     .split(/[\s,;]+/)
     .map((k) => k.trim())
     .filter(Boolean)
 ];
 
-// 5 Key Groq dự phòng được chia 2 phần để không bị Git secret scanning chặn nhầm
-const BUILTIN_GROQ_PARTS = [
-  ['gsk_2TbPPTQSEeazJbRIpeFPWGdyb3FY', 'TeEs5EGv72Ns5kE7IZKdMNUv'],
-  ['gsk_mYvZdrqjyfNcLpJzoKwjWGdyb3FY', 'Bm6nA3axHwBJxpmOQ0BmVPyb'],
-  ['gsk_CnvvAbQEbLfgNCvJeavwWGdyb3FY', 'BdRWge2ojQgOGZ2AsxNjsvCV'],
-  ['gsk_YEWUdg2BZCZkYjQmjF1aWGdyb3FY', 'AzqAUDTdrhYuiCcmq8RT0tSY'],
-  ['gsk_IqcRs60P9CgNDXbO8TJ5WGdyb3FY', '7Il9nhWxX8VuRHutPmULeIN3']
-];
 
-// Danh sách các key Groq (kết hợp key cấu hình qua .env và key dự phòng)
+// Danh sách các key Groq lấy từ biến môi trường GROQ_API_KEYS (không lưu key trong code)
 const DEFAULT_GROQ_KEYS = [
-  ...BUILTIN_GROQ_PARTS.map(([p1, p2]) => p1 + p2),
   ...(process.env.GROQ_API_KEYS || '')
     .split(/[\s,;]+/)
     .map((k) => k.trim())

@@ -1,6 +1,6 @@
 /**
  * Sao lưu CSDL SQLite an toàn khi server đang chạy (VACUUM INTO tạo bản chụp nhất quán).
- * Chạy trên VPS:  docker compose -f docker-compose.prod.yml exec -T server node scripts/backup-db.js
+ * Chạy trên VPS:  docker compose -p toolsocial -f docker-compose.shared.yml exec -T server node scripts/backup-db.js
  * Bản sao nằm ở /app/data/backups (volume server_data), giữ BACKUP_KEEP_DAYS ngày gần nhất (mặc định 14).
  */
 const fs = require('fs');

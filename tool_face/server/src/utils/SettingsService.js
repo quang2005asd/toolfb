@@ -1,5 +1,26 @@
 const { sql, getPool } = require('../../config/db');
 
+// Các thiết lập là bí mật: lưu dạng mã hóa (cùng cơ chế với token Facebook), không lưu văn bản thường
+const SECRET_SETTING_KEYS = new Set(['ai_api_key', 'telegram_bot_token']);
+
+function protectSetting(key, value) {
+  if (!SECRET_SETTING_KEYS.has(key) || !value) return value;
+  const { encryptToken } = require('./FacebookPageConnections');
+  return encryptToken(String(value));
+}
+
+// Giá trị cũ còn là văn bản thường (trước khi mã hóa) vẫn đọc được; giải mã lỗi thì coi như chưa cấu hình
+function revealSetting(key, raw) {
+  if (!SECRET_SETTING_KEYS.has(key) || typeof raw !== 'string' || !raw.startsWith('v1.')) return raw;
+  try {
+    const { decryptToken } = require('./FacebookPageConnections');
+    return decryptToken(raw) || '';
+  } catch {
+    console.warn('[Settings] Không giải mã được thiết lập ' + key + ' (SESSION_SECRET đã đổi?).');
+    return '';
+  }
+}
+
 async function ensureSettingsTable() {
   const pool = await getPool();
   await pool.request().query(`
@@ -20,6 +41,10 @@ async function getSettings() {
   const result = await pool.request().query('SELECT setting_key, setting_value FROM dbo.SystemSettings');
   const settings = {};
   for (const row of result.recordset) {
+    if (SECRET_SETTING_KEYS.has(row.setting_key)) {
+      settings[row.setting_key] = revealSetting(row.setting_key, row.setting_value);
+      continue;
+    }
     try {
       settings[row.setting_key] = JSON.parse(row.setting_value);
     } catch {
@@ -32,7 +57,7 @@ async function getSettings() {
 async function saveSetting(key, value) {
   await ensureSettingsTable();
   const pool = await getPool();
-  const serialized = typeof value === 'object' ? JSON.stringify(value) : String(value ?? '');
+  const serialized = protectSetting(key, typeof value === 'object' ? JSON.stringify(value) : String(value ?? ''));
   await pool.request()
     .input('key', sql.VarChar(100), key)
     .input('value', sql.NVarChar(sql.MAX), serialized)

@@ -1,169 +1,222 @@
-# Đưa Tool Face lên VPS cho người dùng thật
+# Hướng dẫn đưa Tool Social lên VPS
 
-Kết quả: tool chạy 24/7 tại `https://ten-mien-cua-ban.com`, HTTPS tự động, webhook Messenger / Instagram nhận tin gần như tức thì.
+Tài liệu này mô tả đúng cách tool đang chạy trên VPS **dùng chung** với các website khác. Mọi thay đổi trên máy chủ phải tuân thủ quy tắc ở mục 0.
 
-Chi phí tham khảo: tên miền ~250–300k/năm, VPS ~100–200k/tháng.
+## 0. Quy tắc bắt buộc khi làm việc trên VPS dùng chung
 
-> Hướng dẫn này (mục 1–10) dành cho **VPS riêng** với `docker-compose.prod.yml` (Caddy tự cấp HTTPS, code ở `/opt/tool_face`). Bản đang chạy thật dùng **VPS chung với website khác**: `docker-compose.shared.yml` + nginx sẵn có (`deploy/nginx/`), code ở `/opt/toolsocial`, tự deploy từ GitHub — xem [mục 9b](#9b-tự-động-deploy-khi-push-lên-github-vps-dùng-chung-docker-composesharedyml).
+- **Không đụng vào site khác** trên cùng máy chủ. Chỉ thao tác trong `/opt/toolsocial` và project Docker `toolsocial`.
+- **Trước và sau mỗi thay đổi**, kiểm tra mã HTTP của các site khác (danh sách ở mục 3.3).
+- **Luôn chạy `nginx -t` trước `systemctl reload nginx`.**
+- **Không đưa bí mật lên Git.** Repo là công khai: `.env`, khóa AI, App Secret, token không bao giờ được commit.
+- **Khi restart server, cũng restart client.** Container client giữ địa chỉ IP cũ của server; nếu không restart sẽ báo lỗi 503 `server_down`.
 
----
+## 1. Chuẩn bị
 
-## 1. Mua tên miền và VPS
+| Việc | Ghi chú |
+|---|---|
+| VPS Ubuntu 24.04, có Docker và Docker Compose | Cần tối thiểu 4 GB RAM (kèm swap khi build) |
+| Nginx trên máy chủ (đã phục vụ các site khác) | Tool KHÔNG dùng Caddy, không chiếm cổng 80/443 |
+| Tên miền có bản ghi A trỏ về IP VPS | Ví dụ `toolsocial.store` và `www.toolsocial.store` |
+| Certbot (Let's Encrypt, chế độ webroot) | Thư mục xác thực: `/var/www/letsencrypt` |
 
-- **Tên miền**: mua ở nhà cung cấp bất kỳ (Namecheap, Cloudflare, Mắt Bão, PA Việt Nam…). Nên chọn tên giống tên doanh nghiệp / thương hiệu — Meta xem tên miền khi xác minh doanh nghiệp.
-- **VPS** — cấu hình khuyến nghị **2 vCPU · 4 GB RAM · 60–80 GB SSD NVMe**, Ubuntu 24.04 LTS, ảo hóa **KVM** (không chọn OpenVZ/LXC — Docker chạy không ổn định), IPv4 riêng, quyền root, đặt ở Singapore hoặc Việt Nam. Tối thiểu chạy được: 1 vCPU · 2 GB RAM · 40 GB (bắt buộc thêm swap ở bước 3). Ghi lại **địa chỉ IP** và **mật khẩu root**.
+## 2. Cấu trúc trên máy chủ
 
-## 2. Trỏ tên miền về VPS
+```
+/opt/toolsocial/
+├── repo/                      # bản clone của GitHub (nhánh main), dùng cho tự động deploy
+├── bin/auto-deploy.sh         # script tự động deploy
+├── .env                       # cấu hình thật (KHÔNG đưa lên Git)
+├── .deploy.conf               # danh sách site cần bảo vệ (KHÔNG đưa lên Git)
+├── docker-compose.shared.yml  # file compose đang dùng
+├── deploy/nginx/              # cấu hình nginx
+└── .deployed-commit           # commit đã deploy thành công
+```
 
-Trong trang quản lý DNS của tên miền, tạo 2 bản ghi:
+Nhật ký tự động deploy: `/var/log/toolsocial-deploy.log`.
 
-| Loại | Tên | Giá trị |
+## 3. Lần đầu cài đặt
+
+### 3.1. Đưa code và tạo file cấu hình
+
+```bash
+mkdir -p /opt/toolsocial && cd /opt/toolsocial
+git clone https://github.com/quang2005asd/toolfb.git repo
+cp -r repo/tool_face/. /opt/toolsocial/          # lần đầu: sao chép toàn bộ tool_face
+mkdir -p bin && cp deploy/auto-deploy/auto-deploy.sh bin/ && chmod +x bin/auto-deploy.sh
+cp .env.production.example .env                  # rồi điền giá trị thật (xem 3.2)
+```
+
+Tạo các giá trị bí mật:
+
+```bash
+openssl rand -hex 32   # dùng cho SESSION_SECRET (chỉ đặt MỘT LẦN, không đổi sau khi đã kết nối Fanpage)
+openssl rand -hex 16   # dùng cho MESSENGER_VERIFY_TOKEN
+```
+
+### 3.2. Điền file `.env`
+
+Các biến bắt buộc:
+
+| Biến | Ý nghĩa |
+|---|---|
+| `DOMAIN` | Tên miền, không có `https://` và không có `/` ở cuối |
+| `SESSION_SECRET` | Khóa ký phiên đăng nhập và mã hóa token Facebook. Tối thiểu 32 ký tự |
+| `ADMIN_PASSWORD` | Mật khẩu tài khoản admin (tối thiểu 8 ký tự). Đổi ngay sau lần đăng nhập đầu tiên |
+| `MESSENGER_VERIFY_TOKEN` | Chuỗi tự đặt, nhập giống hệt vào Meta App → Webhooks |
+| `PUBLIC_CONTACT_EMAIL` | Email liên hệ hiển thị trên trang Chính sách |
+
+Các biến tùy chọn (để trống nếu không dùng): `FACEBOOK_APP_ID`, `FACEBOOK_APP_SECRET` (app chung, xem mục 5), `FACEBOOK_LOGIN_CONFIG_FULL` và `FACEBOOK_LOGIN_CONFIG_MINIMAL` (Configuration ID), `GEMINI_API_KEYS`, `GROQ_API_KEYS`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `APPS_SCRIPT_URL`.
+
+> **Quan trọng:** giữ `FACEBOOK_LOGIN_SCOPES` để trống. Đặt danh sách rút gọn sẽ làm mất quyền tin nhắn và webhook.
+
+Các khóa AI cũng có thể nhập trong **Cài đặt → Cấu hình AI Studio** của tool. Khóa nhập ở đó được lưu mã hóa.
+
+### 3.3. Danh sách site khác cần bảo vệ
+
+Tạo `/opt/toolsocial/.deploy.conf` từ `deploy.conf.example`. Mỗi dòng là một địa chỉ kèm mã HTTP mong đợi. Ví dụ (thay bằng các site thật trên máy chủ):
+
+```
+PUBLIC_URL=https://toolsocial.store
+GUARD_URLS="https://site-khac-1.example 200
+https://www.site-khac-1.example 301
+http://site-khac-1.example 301"
+```
+
+Ghi **mã HTTP hiện tại** của từng site (kiểm tra bằng `curl -s -o /dev/null -w "%{http_code}" <URL>`), không phải mã "đúng về lý thuyết". Nếu một site đổi mã, tự động deploy sẽ bị hoãn (trước deploy) hoặc tự quay về bản cũ (sau deploy). Nếu đổi có chủ ý, cập nhật lại dòng tương ứng.
+
+### 3.4. Chạy tool lần đầu
+
+```bash
+cd /opt/toolsocial
+docker compose -f docker-compose.shared.yml up -d --build
+docker compose -f docker-compose.shared.yml ps
+curl -s http://127.0.0.1:3100/api/health    # phải trả về ok
+```
+
+Cổng `HOST_PORT` mặc định là `3100`, chỉ lắng nghe trên `127.0.0.1`. Build lần đầu mất 5–10 phút vì image server có Chromium (dùng cho đăng TikTok). Client cần khoảng 2 GB RAM khi build; nếu thiếu RAM, thêm swap trước.
+
+### 3.5. Nginx và HTTPS
+
+1. Sao chép `deploy/nginx/toolsocial.http.conf` vào `/etc/nginx/sites-available/toolsocial.conf` (giai đoạn 1: chỉ HTTP, để xin chứng chỉ).
+2. Bật site và kiểm tra:
+   ```bash
+   ln -s /etc/nginx/sites-available/toolsocial.conf /etc/nginx/sites-enabled/
+   nginx -t && systemctl reload nginx
+   ```
+3. Xin chứng chỉ:
+   ```bash
+   certbot certonly --webroot -w /var/www/letsencrypt -d toolsocial.store -d www.toolsocial.store \
+     --deploy-hook "nginx -t && systemctl reload nginx"
+   ```
+4. Thay bằng `deploy/nginx/toolsocial.conf` (giai đoạn 2: HTTPS), kiểm tra `nginx -t` rồi reload.
+
+Sau khi xong, kiểm tra: `https://<tên-miền>/api/health`, `/privacy/`, `/login/` đều trả về 200, và các site khác vẫn đúng mã như mục 3.3.
+
+## 4. Tự động deploy khi có commit mới trên `main`
+
+Timer systemd kiểm tra GitHub mỗi 3 phút. Khi có commit mới, script chạy các bước sau:
+
+1. Kiểm tra không có dấu xung đột còn sót trong mã.
+2. Build image (giới hạn 2 CPU và 3 GB RAM để không ảnh hưởng site khác).
+3. Kiểm tra cú pháp JavaScript.
+4. Kiểm tra các site khác (mục 3.3). Nếu lệch, **hoãn deploy** và thử lại sau.
+5. Sao lưu CSDL.
+6. Chạy bản mới, rồi kiểm tra `/api/health` và các site khác.
+
+Nếu lỗi ở bước 6, script **tự quay về bản trước** và đánh dấu commit lỗi trong `.failed-commit`. Script không thử lại commit đó cho đến khi bạn xóa file này.
+
+Cài đặt:
+
+```bash
+cp /opt/toolsocial/deploy/auto-deploy/toolsocial-deploy.service /etc/systemd/system/
+cp /opt/toolsocial/deploy/auto-deploy/toolsocial-deploy.timer /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now toolsocial-deploy.timer
+```
+
+Lệnh thường dùng:
+
+```bash
+tail -f /var/log/toolsocial-deploy.log          # xem nhật ký deploy
+systemctl list-timers toolsocial-deploy.timer   # lần kiểm tra kế tiếp
+/opt/toolsocial/bin/auto-deploy.sh --build-only # build thử commit mới nhất, không deploy
+systemctl stop toolsocial-deploy.timer          # tạm dừng tự động deploy
+systemctl start toolsocial-deploy.timer         # bật lại
+rm /opt/toolsocial/.failed-commit               # cho phép thử lại commit đã bị đánh dấu lỗi
+```
+
+Sau mỗi lần deploy, kiểm tra `cat /opt/toolsocial/.deployed-commit` xem đã đúng commit mới nhất chưa.
+
+## 5. Kết nối Facebook sau khi tool chạy
+
+Tool dùng **một Meta App chung** cho mọi người dùng. Admin chỉ cần làm một lần:
+
+1. Đăng nhập tool bằng tài khoản admin.
+2. Vào **Cài đặt → Meta App chung**, nhập App ID và App Secret của app. App Secret được lưu mã hóa.
+3. Làm theo `deploy/META-APP-REVIEW.md` để cấu hình app trên developers.facebook.com (miền, URL chính sách, webhook, quyền).
+4. Người dùng vào **Kênh → Kết nối Facebook** và làm theo hướng dẫn trên màn hình.
+
+Trong thời gian app chưa được Meta duyệt, chỉ những tài khoản có vai trò trong app (quản trị viên, nhà phát triển, người thử nghiệm) đăng nhập được. Xem `META-APP-REVIEW.md` để biết trạng thái duyệt quyền.
+
+## 6. Sao lưu và khôi phục
+
+### 6.1. Sao lưu tự động hằng ngày
+
+Tạo `/etc/cron.d/toolsocial-backup`:
+
+```
+0 3 * * * root cd /opt/toolsocial && docker compose -f docker-compose.shared.yml exec -T server node scripts/backup-db.js </dev/null >> /var/log/toolsocial-backup.log 2>&1
+```
+
+Bản sao nằm trong volume `server_data` tại `/app/data/backups`. Script giữ bản sao trong `BACKUP_KEEP_DAYS` ngày (mặc định 14).
+
+Lưu ý: `</dev/null` bắt buộc khi chạy `docker compose exec` trong script không tương tác. Nếu thiếu, lệnh có thể nuốt phần còn lại của script.
+
+### 6.2. Sao chép bản sao lưu về máy
+
+```bash
+docker compose -f docker-compose.shared.yml cp server:/app/data/backups ./backups
+```
+
+Trên Windows: `scp -r root@IP_VPS:/opt/toolsocial/backups D:\SaoLuu\`.
+
+### 6.3. Khôi phục CSDL
+
+```bash
+cd /opt/toolsocial
+docker compose -f docker-compose.shared.yml stop server worker
+docker compose -f docker-compose.shared.yml cp <file-sao-luu>.sqlite server:/app/data/tool_face.sqlite
+docker compose -f docker-compose.shared.yml start server worker
+docker compose -f docker-compose.shared.yml restart client
+```
+
+## 7. Đặt lại toàn bộ dữ liệu (chỉ khi cần thiết)
+
+Script `deploy/auto-deploy/reset-toolsocial.sh` xóa dữ liệu tool, sao lưu trước, đổi `SESSION_SECRET`, và để trống Meta App trong `.env`. Chạy trên VPS bằng root:
+
+```bash
+scp deploy/auto-deploy/reset-toolsocial.sh root@IP_VPS:/root/
+bash /root/reset-toolsocial.sh
+```
+
+Script yêu cầu gõ đúng `XOA TOAN BO` để xác nhận. Không đụng đến các site khác. Sau khi chạy, đăng nhập lại bằng `admin` và mật khẩu `ADMIN_PASSWORD`, rồi nhập lại Meta App chung.
+
+## 8. Sự cố thường gặp
+
+| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
 |---|---|---|
-| A | `@` | IP của VPS |
-| A | `www` | IP của VPS |
+| Deploy bị hoãn, nhật ký ghi "Site khác đang khác bình thường" | Một site khác trả về mã khác với `.deploy.conf` | Kiểm tra site đó với `curl -sI <URL>`. Nếu đổi có chủ ý, cập nhật `.deploy.conf` |
+| Trang báo "máy chủ API đang tắt" (503 `server_down`) | Container client giữ IP cũ của server | `docker compose -f docker-compose.shared.yml restart client` |
+| Certbot không xin được chứng chỉ | Bản ghi A chưa trỏ đúng IP, hoặc cổng 80 bị chặn | Kiểm tra DNS và `ufw status` |
+| Build bị `Killed` | Thiếu RAM | Thêm swap 2 GB rồi build lại |
+| Tool báo thiếu biến khi khởi động | `.env` thiếu biến bắt buộc | Đối chiếu với mục 3.2 |
+| Fanpage báo "token không giải mã được" | `SESSION_SECRET` đã đổi | Khôi phục đúng khóa cũ, hoặc kết nối lại Facebook trong tool |
+| Tin nhắn không tự về | Fanpage thiếu quyền tin nhắn | Xem `META-APP-REVIEW.md` và kết nối lại Facebook |
 
-Đợi 5–30 phút. Kiểm tra trên máy Windows: `ping ten-mien-cua-ban.com` phải ra đúng IP VPS.
-
-> Nếu dùng Cloudflare: để đám mây **xám** (DNS only) cho tới khi tool chạy HTTPS xong.
-
-## 3. Cài Docker trên VPS
-
-Trên Windows mở PowerShell:
-
-```powershell
-ssh root@IP_CUA_VPS
-```
-
-Trên VPS:
+Xem log khi có sự cố:
 
 ```bash
-curl -fsSL https://get.docker.com | sh
-ufw allow 22 && ufw allow 80 && ufw allow 443 && ufw --force enable
-# VPS 2 GB RAM: thêm 2 GB swap để build giao diện không bị thiếu bộ nhớ
-fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile && echo '/swapfile none swap sw 0 0' >> /etc/fstab
+docker compose -f docker-compose.shared.yml logs --tail 100 server
+docker compose -f docker-compose.shared.yml logs --tail 100 worker
+tail -60 /var/log/toolsocial-deploy.log
 ```
-
-## 4. Đưa code lên VPS
-
-Trên Windows mở **Git Bash** tại `D:\Tools\toolfb` rồi chạy (bỏ qua node_modules và file build):
-
-```bash
-tar --exclude=node_modules --exclude=.next --exclude=out --exclude=.env -czf tool_face.tgz tool_face
-scp tool_face.tgz root@IP_CUA_VPS:/opt/
-```
-
-Trên VPS:
-
-```bash
-cd /opt && tar -xzf tool_face.tgz && cd tool_face
-```
-
-## 5. Tạo file cấu hình `.env`
-
-```bash
-cp .env.production.example .env
-openssl rand -hex 32   # chạy 2 lần: 1 chuỗi cho SESSION_SECRET, 1 chuỗi cho MESSENGER_VERIFY_TOKEN
-nano .env
-```
-
-Điền tối thiểu: `DOMAIN`, `SESSION_SECRET`, `ADMIN_PASSWORD` (≥ 8 ký tự), `MESSENGER_VERIFY_TOKEN`, `PUBLIC_OPERATOR_NAME`, `PUBLIC_CONTACT_EMAIL`. Lưu: `Ctrl+O`, `Enter`, `Ctrl+X`.
-
-> `SESSION_SECRET` dùng để mã hóa token Facebook. **Không đổi** sau khi đã kết nối Fanpage, nếu đổi phải kết nối lại Facebook.
-
-## 6. Chạy tool
-
-```bash
-docker compose -f docker-compose.prod.yml up -d --build
-docker compose -f docker-compose.prod.yml logs -f caddy server   # Ctrl+C để thoát xem log
-```
-
-Lần đầu build mất 5–10 phút (image server ~1,6 GB vì có Chromium cho đăng bài TikTok; không dùng TikTok thì thêm `INSTALL_CHROMIUM: "false"` vào `build.args` của service server để image nhẹ hơn). Khi log Caddy báo `certificate obtained successfully`, mở `https://ten-mien-cua-ban.com`:
-
-- Đăng nhập `admin` với mật khẩu `ADMIN_PASSWORD`.
-- Mở `https://ten-mien-cua-ban.com/privacy` — trang này phải xem được **không cần đăng nhập** (Meta sẽ kiểm tra).
-
-## 7. Cấu hình Meta App và kết nối Facebook
-
-Làm theo `deploy/META-APP-REVIEW.md` phần A, sau đó trong tool:
-
-1. **Kênh → Meta App của tôi**: nhập App ID và App Secret (mỗi tài khoản tool tự thêm Meta App của mình; tool không có app chung).
-2. **Kênh → Đăng nhập lại Facebook**: cấp đủ quyền cho Fanpage và Instagram.
-3. **Kênh → Instagram → Kiểm tra tin nhắn**.
-
-## 8. Sao lưu tự động hằng ngày
-
-```bash
-crontab -e
-```
-
-Thêm dòng (3 giờ sáng mỗi ngày, giữ 14 bản gần nhất):
-
-```
-0 3 * * * cd /opt/tool_face && docker compose -f docker-compose.prod.yml exec -T server node scripts/backup-db.js >> /var/log/tool_face_backup.log 2>&1
-```
-
-Tải bản sao lưu về máy định kỳ:
-
-```bash
-cd /opt/tool_face && docker compose -f docker-compose.prod.yml cp server:/app/data/backups ./backups
-# Trên Windows: scp -r root@IP_CUA_VPS:/opt/tool_face/backups D:\SaoLuu\
-```
-
-## 9. Cập nhật phiên bản mới
-
-Làm lại bước 4 (đè code mới, **giữ nguyên file `.env`**), rồi:
-
-```bash
-cd /opt/tool_face && docker compose -f docker-compose.prod.yml up -d --build
-```
-
-Dữ liệu nằm trong Docker volume nên không mất khi cập nhật. **Không chạy** `docker compose down -v` (lệnh này xóa toàn bộ dữ liệu).
-
-### 9b. Tự động deploy khi push lên GitHub (VPS dùng chung, `docker-compose.shared.yml`)
-
-VPS tự kiểm tra nhánh `main` mỗi 3 phút; có commit mới thì: kiểm tra dấu xung đột → build (giới hạn 2 CPU / 3 GB) → kiểm tra cú pháp → sao lưu CSDL → chạy bản mới → kiểm tra tool và các site khác. Lỗi ở bất kỳ bước nào thì **giữ / quay về bản trước** và không thử lại commit đó. File trong `deploy/auto-deploy/`:
-
-| File | Đặt tại VPS |
-|---|---|
-| `auto-deploy.sh` | `/opt/toolsocial/bin/auto-deploy.sh` (không tự cập nhật theo repo) |
-| `toolsocial-deploy.service`, `toolsocial-deploy.timer` | `/etc/systemd/system/` |
-| `deploy.conf.example` | `/opt/toolsocial/.deploy.conf` (điền tên miền + site khác cần bảo vệ) |
-
-Công cụ build (`docker-buildx`) cài riêng trong `/opt/toolsocial/.docker/cli-plugins/` và builder `toolsocial-builder` có giới hạn CPU/RAM, nên không đổi cách build của dự án khác trên máy chủ.
-
-```bash
-tail -f /var/log/toolsocial-deploy.log                 # xem nhật ký deploy
-systemctl list-timers toolsocial-deploy.timer          # lần kiểm tra kế tiếp
-/opt/toolsocial/bin/auto-deploy.sh --build-only        # build thử commit mới nhất, không deploy
-systemctl stop toolsocial-deploy.timer                 # tạm dừng tự động deploy (start để bật lại)
-rm /opt/toolsocial/.failed-commit                      # cho phép thử lại commit từng bị đánh dấu lỗi
-```
-
-## 10. (Tùy chọn) Chuyển dữ liệu từ máy hiện tại
-
-Trên Windows (Docker local đang chạy):
-
-```powershell
-docker cp tool-face-server:/app/data/tool_face.sqlite D:\tool_face.sqlite
-scp D:\tool_face.sqlite root@IP_CUA_VPS:/opt/tool_face/
-```
-
-Trên VPS:
-
-```bash
-cd /opt/tool_face
-docker compose -f docker-compose.prod.yml stop server worker
-docker compose -f docker-compose.prod.yml cp tool_face.sqlite server:/app/data/tool_face.sqlite
-docker compose -f docker-compose.prod.yml start server worker
-```
-
-Giữ lại: tài khoản, bài đăng, tin nhắn, cài đặt. Vì `SESSION_SECRET` trên VPS khác bản local, cần **nhập lại App Secret** ở Kênh → Meta App của tôi và **đăng nhập lại Facebook** ở trang Kênh. Mật khẩu `1` của admin tự được thay bằng `ADMIN_PASSWORD`.
-
-## Sự cố thường gặp
-
-| Hiện tượng | Cách xử lý |
-|---|---|
-| Caddy báo lỗi lấy chứng chỉ | Tên miền chưa trỏ đúng IP hoặc cổng 80/443 bị chặn — kiểm tra bước 2 và `ufw status` |
-| Build client bị dừng / `Killed` | Thiếu RAM — thêm swap ở bước 3 |
-| Trang báo "máy chủ API đang tắt" | Xem log: `docker compose -f docker-compose.prod.yml logs --tail 100 server` |
-| `docker compose` báo thiếu biến | Điền đủ các biến bắt buộc trong `.env` (bước 5) |

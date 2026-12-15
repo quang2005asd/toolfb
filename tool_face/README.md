@@ -55,13 +55,12 @@ tool_face/
 │   ├── src/styles/globals.css      Hệ thống giao diện (class panel, button, field, status-pill, step-strip…)
 │   └── nginx.conf                  Phục vụ trang tĩnh, chuyển /api sang server
 │
-├── deploy/                         Đưa lên VPS: HUONG-DAN-VPS.md, META-APP-REVIEW.md, nginx/, auto-deploy/, Caddyfile
+├── deploy/                         Đưa lên VPS: HUONG-DAN-VPS.md, META-APP-REVIEW.md, nginx/, auto-deploy/
 ├── eval/                           Bản công khai của dữ liệu đánh giá AI Studio
 ├── AI_DOCUMENTATION.md             Tài liệu kỹ thuật AI Studio (sinh bài, kiểm duyệt, KB-facts)
 ├── Mau_Upload_Bai_Dang.xlsx        File mẫu đăng hàng loạt (tạo bằng server/scripts/generate-sample-excel.js)
 ├── docker-compose.yml              Chạy thử trên máy
 ├── docker-compose.shared.yml       VPS dùng chung với website khác — bản đang chạy thật
-├── docker-compose.prod.yml         VPS riêng, Caddy tự cấp HTTPS
 └── .env.production.example         Mẫu .env cho VPS
 ```
 
@@ -125,8 +124,7 @@ npm run dev                 # http://localhost:3000, tự gọi API ở http://l
 
 | Trường hợp | File compose | Hướng dẫn |
 |---|---|---|
-| VPS dùng chung với website khác (nginx sẵn có) — **bản đang chạy thật**, tự deploy khi `main` có commit mới | `docker-compose.shared.yml` | [deploy/HUONG-DAN-VPS.md § 9b](deploy/HUONG-DAN-VPS.md), `deploy/nginx/`, `deploy/auto-deploy/` |
-| VPS riêng, Caddy tự cấp HTTPS | `docker-compose.prod.yml` | [deploy/HUONG-DAN-VPS.md](deploy/HUONG-DAN-VPS.md), `deploy/Caddyfile` |
+| VPS dùng chung với website khác (nginx sẵn có) — **bản đang chạy thật**, tự deploy khi `main` có commit mới | `docker-compose.shared.yml` | [deploy/HUONG-DAN-VPS.md](deploy/HUONG-DAN-VPS.md), `deploy/nginx/`, `deploy/auto-deploy/` |
 | Cấu hình Meta App, xác minh doanh nghiệp, App Review | — | [deploy/META-APP-REVIEW.md](deploy/META-APP-REVIEW.md) |
 
 File mẫu cấu hình:
