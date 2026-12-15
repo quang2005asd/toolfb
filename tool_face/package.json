@@ -1,6 +1,7 @@
 {
   "name": "tool-face",
   "version": "1.0.0",
+  "license": "MIT",
   "private": true,
   "description": "Tool Face - Facebook & TikTok Automation Suite",
   "scripts": {
@@ -12,4 +13,3 @@
     "start": "npm start --prefix server"
   }
 }
-
