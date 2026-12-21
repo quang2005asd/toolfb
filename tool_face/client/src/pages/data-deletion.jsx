@@ -21,10 +21,18 @@ const CONTENT = {
           'Đăng nhập {appName} → mở trang Kênh.',
           'Bấm gỡ kết nối từng Fanpage, hoặc xóa tài khoản Facebook đã kết nối để gỡ toàn bộ Fanpage của tài khoản đó.'
         ],
-        note: ['Mã truy cập của Fanpage được xóa ngay. Khi không còn tài khoản nào kết nối Fanpage đó, tin nhắn đã đồng bộ, cài đặt trả lời tự động và thông tin Instagram liên kết cũng bị xóa ngay.']
+        note: ['Mã truy cập của Fanpage được xóa ngay. Khi không còn tài khoản nào kết nối Fanpage đó, tin nhắn đã đồng bộ, cài đặt trả lời tự động, thông tin Instagram liên kết, nhật ký bình luận, hồ sơ khách hàng và bài nhập từ nhóm cũng bị xóa ngay.']
       },
       {
-        h: 'Cách 3: Gửi yêu cầu xóa toàn bộ dữ liệu',
+        h: 'Cách 3: Tự xóa tài khoản trong Dịch vụ',
+        ol: [
+          'Đăng nhập {appName} → Cài đặt → Dữ liệu của tôi.',
+          'Bấm "Xuất dữ liệu của tôi" nếu muốn giữ một bản, sau đó bấm "Xóa tài khoản", nhập mật khẩu và gõ XÓA để xác nhận.'
+        ],
+        note: ['Tài khoản, bài đăng, bản nháp AI, kết nối Facebook và TikTok của bạn bị xóa ngay.']
+      },
+      {
+        h: 'Cách 4: Gửi yêu cầu xóa toàn bộ dữ liệu',
         p: [
           'Gửi email tới {email} với tiêu đề "Yêu cầu xóa dữ liệu", kèm tên đăng nhập trong Dịch vụ hoặc tên / ID tài khoản Facebook của bạn.',
           'Chúng tôi xác minh yêu cầu, xóa dữ liệu trong tối đa 30 ngày và gửi email xác nhận khi hoàn tất.'
@@ -36,7 +44,9 @@ const CONTENT = {
           'Tài khoản Dịch vụ (tên đăng nhập, Gmail, mật khẩu đã băm).',
           'Thông tin tài khoản Facebook, mã truy cập Fanpage và thông tin tài khoản Instagram liên kết.',
           'Bài viết đã lên lịch, ảnh / video tải lên, bản nháp AI và lịch sử trò chuyện với trợ lý AI.',
-          'Hội thoại và tin nhắn Messenger / Instagram đã đồng bộ cùng cài đặt trả lời tự động.'
+          'Hội thoại và tin nhắn Messenger / Instagram đã đồng bộ cùng cài đặt trả lời tự động.',
+          'Nhật ký bình luận, hồ sơ khách hàng (kể cả số điện thoại trích từ bình luận) và bài nhập từ nhóm Facebook.',
+          'Tài khoản TikTok đã liên kết cùng cookie phiên đăng nhập đã mã hóa.'
         ]
       },
       {
@@ -67,10 +77,18 @@ const CONTENT = {
           'Sign in to {appName} → open the Channels page.',
           'Disconnect each Page, or remove the connected Facebook account to disconnect all of its Pages.'
         ],
-        note: ['The Page access token is deleted immediately. Once no account is connected to that Page, its synced messages, auto-reply settings and linked Instagram details are deleted immediately as well.']
+        note: ['The Page access token is deleted immediately. Once no account is connected to that Page, its synced messages, auto-reply settings, linked Instagram details, comment logs, customer records and imported group posts are deleted immediately as well.']
       },
       {
-        h: 'Option 3: Request full deletion',
+        h: 'Option 3: Delete your account yourself',
+        ol: [
+          'Sign in to {appName} → Settings → My data.',
+          'Click "Export my data" if you want a copy, then click "Delete account", enter your password and type XÓA to confirm.'
+        ],
+        note: ['Your account, posts, AI drafts and Facebook and TikTok connections are deleted immediately.']
+      },
+      {
+        h: 'Option 4: Request full deletion',
         p: [
           'Email {email} with the subject "Data deletion request" and include your Service username or your Facebook name / ID.',
           'We verify the request, delete your data within 30 days and send a confirmation email when it is done.'
@@ -82,7 +100,9 @@ const CONTENT = {
           'Your Service account (username, email, hashed password).',
           'Facebook account details, Page access tokens and linked Instagram account details.',
           'Scheduled posts, uploaded images / videos, AI drafts and AI assistant chat history.',
-          'Synced Messenger / Instagram conversations and messages, and auto-reply settings.'
+          'Synced Messenger / Instagram conversations and messages, and auto-reply settings.',
+          'Comment logs, customer records (including phone numbers taken from comments) and imported Facebook group posts.',
+          'Linked TikTok accounts and their encrypted session cookies.'
         ]
       },
       {

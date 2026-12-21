@@ -296,6 +296,19 @@ async function syncFacebookPages(userId, accessToken, fbAccountInfo = null) {
   }));
 }
 
+// Quyền của nick Facebook trên Fanpage theo "tasks" Facebook trả về (MANAGE, CREATE_CONTENT, MODERATE, MESSAGING,
+// ADVERTISE, ANALYZE). Tool không cho làm qua tool việc mà vai trò trên Facebook không cho — quan trọng khi nhiều
+// tài khoản tool cùng kết nối một Fanpage: dữ liệu hộp thư / bình luận đã đồng bộ chỉ hiện cho người có quyền tương ứng.
+//   message  → hộp thư, trả lời tự động, câu hỏi gợi ý (cần MESSAGING)
+//   moderate → trả lời bình luận, khách hàng, cấu hình AI của Page (cần MODERATE)
+// MANAGE (toàn quyền) mở mọi quyền. Bản ghi cũ không có tasks → giữ hành vi cũ (coi như toàn quyền).
+const CAPABILITY_TASKS = { message: ['MESSAGING'], moderate: ['MODERATE'], content: ['CREATE_CONTENT'] };
+function pageAllows(page, capability) {
+  const tasks = Array.isArray(page?.tasks) ? page.tasks.map((task) => String(task).toUpperCase()) : [];
+  if (!tasks.length || tasks.includes('MANAGE')) return true;
+  return (CAPABILITY_TASKS[capability] || []).some((task) => tasks.includes(task));
+}
+
 async function getConnectedPages(userId) {
   await ensureSchema();
   const pool = await getPool();
@@ -308,19 +321,26 @@ async function getConnectedPages(userId) {
       WHERE facebook_user_id=@userId
       ORDER BY COALESCE(fb_account_name, N''), page_name
     `);
-  return result.recordset.map((page) => ({
-    id: page.page_id,
-    name: page.page_name,
-    category: page.category || 'Facebook Page',
-    link: page.page_link,
-    platform: 'facebook',
-    connected: true,
-    isValid: page.is_valid !== 0 && page.is_valid !== false,
-    tasks: JSON.parse(page.tasks_json || '[]'),
-    fbAccountId: page.fb_account_id || null,
-    fbAccountName: page.fb_account_name || null,
-    fbAccountAvatar: page.fb_account_avatar || null
-  }));
+  return result.recordset.map((page) => {
+    let tasks = [];
+    try { tasks = JSON.parse(page.tasks_json || '[]'); } catch { tasks = []; }
+    const item = {
+      id: page.page_id,
+      name: page.page_name,
+      category: page.category || 'Facebook Page',
+      link: page.page_link,
+      platform: 'facebook',
+      connected: true,
+      isValid: page.is_valid !== 0 && page.is_valid !== false,
+      tasks: Array.isArray(tasks) ? tasks : [],
+      fbAccountId: page.fb_account_id || null,
+      fbAccountName: page.fb_account_name || null,
+      fbAccountAvatar: page.fb_account_avatar || null
+    };
+    item.canMessage = pageAllows(item, 'message');
+    item.canModerate = pageAllows(item, 'moderate');
+    return item;
+  });
 }
 
 async function getConnectedFbAccounts(userId) {
@@ -487,6 +507,7 @@ async function disconnectFacebookPage(userId, pageId) {
 }
 
 module.exports = {
+  pageAllows,
   decryptToken,
   disconnectFacebookPage,
   disconnectFbAccount,

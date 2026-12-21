@@ -17,6 +17,11 @@ export function describeAuthError(err, fallback) {
 }
 
 export const authApi = {
+  // Thông tin công khai: tên ứng dụng, kênh hỗ trợ, đăng ký công khai có mở không
+  siteInfo: async () => {
+    const response = await axios.get(`${API_BASE_URL}/public/site-info`, { timeout: 5000 });
+    return response.data;
+  },
   health: async () => {
     const response = await axios.get(`${API_BASE_URL}/health`, { timeout: 4000 });
     return response.data;

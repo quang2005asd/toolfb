@@ -153,19 +153,46 @@ async function seedDefaultAdmin(pool) {
   console.log(`[AppUsers] Đã tạo tài khoản Admin mặc định "${DEFAULT_ADMIN.username}".`);
 }
 
+// Băm mật khẩu: PBKDF2-SHA512 120.000 vòng, lưu dạng "pbkdf2$<vòng>$<salt>$<hash>".
+// Mật khẩu cũ dạng "<salt>:<hash>" (1.000 vòng) vẫn đăng nhập được và được băm lại khi đăng nhập thành công.
+const PASSWORD_ITERATIONS = 120000;
+const LEGACY_PASSWORD_ITERATIONS = 1000;
+
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.pbkdf2Sync(password, salt, 1000, 64, 'sha512').toString('hex');
-  return `${salt}:${hash}`;
+  const hash = crypto.pbkdf2Sync(password, salt, PASSWORD_ITERATIONS, 64, 'sha512').toString('hex');
+  return `pbkdf2$${PASSWORD_ITERATIONS}$${salt}$${hash}`;
+}
+
+function parseStoredPassword(stored) {
+  if (typeof stored !== 'string') return null;
+  if (stored.startsWith('pbkdf2$')) {
+    const [, rounds, salt, hash] = stored.split('$');
+    const iterations = Number(rounds);
+    return Number.isInteger(iterations) && iterations > 0 && salt && hash ? { iterations, salt, hash, legacy: false } : null;
+  }
+  const [salt, hash] = stored.split(':');
+  return salt && hash ? { iterations: LEGACY_PASSWORD_ITERATIONS, salt, hash, legacy: true } : null;
 }
 
 function verifyPassword(password, stored) {
-  if (typeof stored !== 'string' || typeof password !== 'string') return false;
-  const [salt, originalHash] = stored.split(':');
-  if (!salt || !originalHash) return false;
-  const hash = crypto.pbkdf2Sync(password, salt, 1000, 64, 'sha512').toString('hex');
-  if (hash.length !== originalHash.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(originalHash));
+  if (typeof password !== 'string') return false;
+  const parsed = parseStoredPassword(stored);
+  if (!parsed) return false;
+  const hash = crypto.pbkdf2Sync(password, parsed.salt, parsed.iterations, 64, 'sha512').toString('hex');
+  if (hash.length !== parsed.hash.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(hash), Buffer.from(parsed.hash));
+}
+
+// Đổi hash cũ sang định dạng mới khi đăng nhập, nhưng chỉ sau khi server đã chạy ổn định một lúc:
+// auto-deploy có thể quay về bản trước trong vài phút đầu, mà bản trước không đọc được hash mới
+// → nếu đổi ngay, ai đăng nhập trong lúc đó sẽ bị khóa ngoài khi quay về.
+const REHASH_AFTER_UPTIME_SECONDS = 30 * 60;
+
+function passwordNeedsRehash(stored) {
+  if (process.uptime() < REHASH_AFTER_UPTIME_SECONDS) return false;
+  const parsed = parseStoredPassword(stored);
+  return !parsed || parsed.legacy || parsed.iterations < PASSWORD_ITERATIONS;
 }
 
 // ═══ CHUẨN HÓA & KIỂM TRA DỮ LIỆU ĐẦU VÀO ═══
@@ -189,12 +216,30 @@ function validateEmail(email) {
   }
 }
 
-function validateNewPassword(password, confirmPassword) {
-  if (typeof password !== 'string' || password.length < 6) {
-    throw new AppUserError('Mật khẩu phải có ít nhất 6 ký tự.', 400, 'weak_password');
+// Mật khẩu phổ biến bị chặn (so sánh không phân biệt hoa thường)
+const COMMON_PASSWORDS = new Set([
+  '12345678', '123456789', '1234567890', '87654321', '11111111', '00000000', '88888888', '66666666',
+  'password', 'password1', 'password123', 'passw0rd', 'abc12345', 'abcd1234', 'a1234567', 'qwerty123',
+  'qwertyui', '1qaz2wsx', 'iloveyou1', 'admin123', 'admin1234', 'matkhau1', 'matkhau123', 'toolsocial1',
+  'facebook1', 'zaq12wsx', '123qweasd', 'asdf1234', 'abc123456', 'aa123456', 'anhyeuem1', 'vietnam1'
+]);
+
+function validateNewPassword(password, confirmPassword, { username = '' } = {}) {
+  if (typeof password !== 'string' || password.length < 8) {
+    throw new AppUserError('Mật khẩu phải có ít nhất 8 ký tự, gồm cả chữ và số.', 400, 'weak_password');
   }
   if (password.length > 128) {
     throw new AppUserError('Mật khẩu tối đa 128 ký tự.', 400, 'weak_password');
+  }
+  if (!/[A-Za-zÀ-ỹ]/.test(password) || !/\d/.test(password)) {
+    throw new AppUserError('Mật khẩu phải có cả chữ và số.', 400, 'weak_password');
+  }
+  const lower = password.toLowerCase();
+  if (COMMON_PASSWORDS.has(lower) || /^(.)\1+$/.test(password)) {
+    throw new AppUserError('Mật khẩu này quá phổ biến, dễ bị đoán. Hãy chọn mật khẩu khác.', 400, 'weak_password');
+  }
+  if (username && lower.includes(String(username).toLowerCase()) && String(username).length >= 3) {
+    throw new AppUserError('Mật khẩu không được chứa tên đăng nhập.', 400, 'weak_password');
   }
   if (confirmPassword !== undefined && password !== confirmPassword) {
     throw new AppUserError('Mật khẩu xác nhận không khớp.', 400, 'password_mismatch');
@@ -323,7 +368,7 @@ async function registerAppUser({ username, email, password, confirmPassword }) {
     await ensureAppUserSchema();
     validateUsername(cleanUsername);
     validateEmail(cleanEmail);
-    validateNewPassword(password, confirmPassword);
+    validateNewPassword(password, confirmPassword, { username: cleanUsername });
     await assertUsernameAvailable(cleanUsername);
     await assertEmailAvailable(cleanEmail);
 
@@ -390,6 +435,14 @@ async function loginAppUser({ identifier, password }) {
       .input('id', sql.Int, matchedUser.id)
       .input('now', sql.DateTime2, now)
       .query('UPDATE dbo.AppUsers SET last_login_at = @now WHERE id = @id');
+    // Mật khẩu băm theo cách cũ (ít vòng) → băm lại bằng cách mới, không đổi mật khẩu người dùng
+    if (passwordNeedsRehash(matchedUser.password_hash)) {
+      await pool.request()
+        .input('id', sql.Int, matchedUser.id)
+        .input('passwordHash', sql.NVarChar(255), hashPassword(password))
+        .query('UPDATE dbo.AppUsers SET password_hash = @passwordHash WHERE id = @id')
+        .catch((error) => console.warn('[AppUsers] Không băm lại được mật khẩu:', error.message));
+    }
     matchedUser.last_login_at = now;
     const publicUser = toPublicUser(matchedUser);
 
@@ -476,7 +529,7 @@ async function createUserByActor(actor, { username, email, displayName, password
   assertAssignableRole(actor, targetRole);
   validateUsername(cleanUsername);
   validateEmail(cleanEmail);
-  validateNewPassword(password, confirmPassword);
+  validateNewPassword(password, confirmPassword, { username: cleanUsername });
   await assertUsernameAvailable(cleanUsername);
   await assertEmailAvailable(cleanEmail);
 
@@ -531,7 +584,7 @@ async function updateUserByActor(actor, targetId, { displayName, email, role, st
 
 async function resetUserPasswordByActor(actor, targetId, { password, confirmPassword }) {
   const target = await getManageableTarget(actor, targetId);
-  validateNewPassword(password, confirmPassword);
+  validateNewPassword(password, confirmPassword, { username: target.username });
   const pool = await getPool();
   await pool.request()
     .input('id', sql.Int, target.id)
@@ -576,13 +629,39 @@ async function changeOwnPassword(userId, { currentPassword, newPassword, confirm
   if (!verifyPassword(currentPassword, user.password_hash)) {
     throw new AppUserError('Mật khẩu hiện tại không chính xác.', 400, 'wrong_password');
   }
-  validateNewPassword(newPassword, confirmPassword);
+  validateNewPassword(newPassword, confirmPassword, { username: user.username });
   const pool = await getPool();
   await pool.request()
     .input('id', sql.Int, user.id)
     .input('passwordHash', sql.NVarChar(255), hashPassword(newPassword))
     .input('now', sql.DateTime2, new Date())
     .query('UPDATE dbo.AppUsers SET password_hash = @passwordHash, updated_at = @now WHERE id = @id');
+}
+
+// Tự xóa tài khoản (Cài đặt → Hồ sơ): cần đúng mật khẩu; Admin cuối cùng còn hoạt động không được tự xóa
+async function deleteOwnAccount(userId, password) {
+  const user = await findUserById(userId, { withPassword: true });
+  if (!user) throw new AppUserError('Không tìm thấy tài khoản.', 404, 'account_not_found');
+  if (!verifyPassword(String(password || ''), user.password_hash)) {
+    throw new AppUserError('Mật khẩu không chính xác.', 400, 'wrong_password');
+  }
+  const pool = await getPool();
+  if (user.role === 'admin') {
+    const admins = await pool.request()
+      .input('id', sql.Int, user.id)
+      .query("SELECT COUNT(*) AS total FROM dbo.AppUsers WHERE role = 'admin' AND status = 'active' AND id <> @id");
+    if (!Number(admins.recordset[0]?.total)) {
+      throw new AppUserError('Đây là Quản trị viên duy nhất — hãy cấp quyền Quản trị viên cho người khác trước khi xóa tài khoản này.', 409, 'last_admin');
+    }
+  }
+  await pool.request().input('id', sql.Int, user.id).query('DELETE FROM dbo.AppUsers WHERE id = @id');
+  return toPublicUser(user);
+}
+
+async function exportOwnAccount(userId) {
+  const user = await findUserById(userId);
+  if (!user) throw new AppUserError('Không tìm thấy tài khoản.', 404, 'account_not_found');
+  return toPublicUser(user);
 }
 
 // Map id → { username, name } để hiển thị người tạo bài đăng
@@ -609,8 +688,10 @@ module.exports = {
   authLogQueue,
   changeOwnPassword,
   createUserByActor,
+  deleteOwnAccount,
   deleteUserByActor,
   enqueueAuthLog,
+  exportOwnAccount,
   ensureAppUserSchema,
   getActiveSessionUser,
   getUserDisplayMap,

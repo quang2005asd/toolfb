@@ -59,41 +59,57 @@ function formatTime(iso) {
   return `${date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}, ${date.toLocaleDateString('vi-VN')}`;
 }
 
-// % thay đổi so với kỳ trước: { text, dir: 'up' | 'down' | 'flat' } hoặc null khi không so được
+// % thay đổi so với kỳ trước: { text, dir: 'up' | 'down' | 'flat', title } hoặc null khi không so được.
+// (L14) Kỳ trước quá nhỏ (dưới 10) thì % gây hoang mang ("-100%" khi 1 → 0): hiện chênh lệch tuyệt đối, màu trung tính.
+const SMALL_BASE = 10;
 function changeOf(current, previous) {
   if (current === null || current === undefined || previous === null || previous === undefined) return null;
-  if (previous === 0) return current > 0 ? { text: 'mới', dir: 'up' } : { text: '0%', dir: 'flat' };
-  const percent = ((current - previous) / previous) * 100;
+  const diff = current - previous;
+  if (previous < SMALL_BASE) {
+    if (diff === 0) return { text: 'không đổi', dir: 'flat', title: `Bằng kỳ trước (${formatNumber(previous)})` };
+    return {
+      text: `${diff > 0 ? '+' : '−'}${formatNumber(Math.abs(diff))}`,
+      dir: 'flat',
+      title: `Kỳ trước: ${formatNumber(previous)} → kỳ này: ${formatNumber(current)}. Số kỳ trước còn nhỏ nên chỉ hiện chênh lệch, không tính %.`
+    };
+  }
+  const percent = (diff / previous) * 100;
   const rounded = Math.abs(percent) < 10 ? percent.toFixed(1) : Math.round(percent).toString();
-  return { text: `${percent > 0 ? '+' : ''}${rounded.replace('.', ',')}%`, dir: percent > 0.05 ? 'up' : percent < -0.05 ? 'down' : 'flat' };
+  return {
+    text: `${percent > 0 ? '+' : ''}${rounded.replace('.', ',')}%`,
+    dir: percent > 0.05 ? 'up' : percent < -0.05 ? 'down' : 'flat',
+    title: `Kỳ trước: ${formatNumber(previous)} → kỳ này: ${formatNumber(current)} (chênh lệch chia cho số kỳ trước)`
+  };
 }
 
 function Change({ change, days }) {
   if (!change) return null;
   const Icon = change.dir === 'up' ? ArrowUpRight : change.dir === 'down' ? ArrowDownRight : Minus;
   return (
-    <span className={`report-change is-${change.dir}`} title={`So với ${days} ngày trước đó`}>
+    <span className={`report-change is-${change.dir}`} title={`So với ${days} ngày trước đó. ${change.title || ''}`.trim()}>
       <Icon size={13} aria-hidden="true" /> {change.text}
     </span>
   );
 }
 
-function StatTile({ label, hint, value, previous, days, unavailable }) {
+function StatTile({ label, hint, value, previous, days, unavailable, loading }) {
   return (
     <div className="report-tile">
       <span className="report-tile-label">
         {label}
         {hint && <span className="report-hint" title={hint} aria-label={hint} role="img"><Info size={12} aria-hidden="true" /></span>}
       </span>
-      <strong className="report-tile-value">{unavailable ? '—' : formatNumber(value)}</strong>
-      {unavailable
+      <strong className="report-tile-value">{loading ? <span className="skeleton-shimmer" style={{ display: 'inline-block', width: 64, height: 26, borderRadius: 8 }} aria-label="Đang tải" /> : unavailable ? '—' : formatNumber(value)}</strong>
+      {loading
+        ? <small className="report-tile-note">Đang tải…</small>
+        : unavailable
         ? <small className="report-tile-note">Chưa có số liệu</small>
         : <Change change={changeOf(value, previous)} days={days} />}
     </div>
   );
 }
 
-function MiniCard({ icon: Icon, title, value, previous, days, data, valueKey, available, note, kind = 'line' }) {
+function MiniCard({ icon: Icon, title, value, previous, days, data, valueKey, available, note, kind = 'line', loading }) {
   return (
     <section className="panel report-mini">
       <div className="report-mini-head">
@@ -102,7 +118,9 @@ function MiniCard({ icon: Icon, title, value, previous, days, data, valueKey, av
       </div>
       <strong className="report-mini-value">{available ? formatNumber(value) : '—'}</strong>
       {note && <p className="report-mini-note">{note}</p>}
-      {available ? (
+      {loading ? (
+        <div className="report-skeleton" aria-hidden="true" style={{ height: 170 }} />
+      ) : available ? (
         kind === 'column'
           ? <StackedColumnChart data={data} series={[{ key: valueKey, label: title, color: 'var(--viz-1)' }]} height={170} ariaLabel={`${title} theo ngày`} />
           : <TrendLineChart2 data={data} valueKey={valueKey} label={title} height={170} ariaLabel={`${title} theo ngày`} />
@@ -326,7 +344,8 @@ export default function ReportPage() {
                         value={totals[tile.key]}
                         previous={previous[tile.key]}
                         days={days}
-                        unavailable={loading && !overview ? true : !available[tile.key]}
+                        loading={loading && !overview}
+                        unavailable={!available[tile.key]}
                       />
                     ))}
                   </div>
@@ -370,12 +389,12 @@ export default function ReportPage() {
                 </section>
 
                 <div className="report-grid">
-                  <MiniCard icon={Users} title="Người xem" value={totals.viewers} previous={previous.viewers} days={days} data={series} valueKey="viewers" available={available.viewers === true}
+                  <MiniCard icon={Users} title="Người xem" value={totals.viewers} previous={previous.viewers} days={days} data={series} valueKey="viewers" loading={loading && !overview} available={available.viewers === true}
                     note={pageId === 'all' && pagesList.length > 1 ? 'Cộng số người xem của từng Fanpage (một người xem nhiều Fanpage được tính nhiều lần).' : null} />
-                  <MiniCard icon={ThumbsUp} title="Tương tác" value={totals.engagements} previous={previous.engagements} days={days} data={series} valueKey="engagements" available={available.engagements === true} />
-                  <MiniCard icon={UserPlus} title="Người theo dõi mới" value={totals.newFollows} previous={previous.newFollows} days={days} data={series} valueKey="newFollows" available={available.newFollows === true} kind="column"
+                  <MiniCard icon={ThumbsUp} title="Tương tác" value={totals.engagements} previous={previous.engagements} days={days} data={series} valueKey="engagements" loading={loading && !overview} available={available.engagements === true} />
+                  <MiniCard icon={UserPlus} title="Người theo dõi mới" value={totals.newFollows} previous={previous.newFollows} days={days} data={series} valueKey="newFollows" loading={loading && !overview} available={available.newFollows === true} kind="column"
                     note={available.followers ? `Tổng người theo dõi: ${formatNumber(totals.followers)}` : null} />
-                  <MiniCard icon={CalendarDays} title="Bài đã đăng qua tool" value={totals.posts} previous={previous.posts} days={days} data={series} valueKey="posts" available={available.posts === true} kind="column" />
+                  <MiniCard icon={CalendarDays} title="Bài đã đăng qua tool" value={totals.posts} previous={previous.posts} days={days} data={series} valueKey="posts" loading={loading && !overview} available={available.posts === true} kind="column" />
                 </div>
 
                 <section className="panel report-section">

@@ -11,7 +11,7 @@ const NAV = [
   { href: '/terms', vi: 'Điều khoản sử dụng', en: 'Terms of Service' },
   { href: '/data-deletion', vi: 'Xóa dữ liệu', en: 'Data Deletion' }
 ];
-const DEFAULT_UPDATED = '2026-10-27';
+const DEFAULT_UPDATED = '2026-12-21';
 const UI = {
   vi: { updated: 'Cập nhật lần cuối', contact: 'Liên hệ', noEmail: 'quản trị viên của dịch vụ', back: 'Đăng nhập' },
   en: { updated: 'Last updated', contact: 'Contact', noEmail: 'the service administrator', back: 'Sign in' }
@@ -33,7 +33,7 @@ function formatPolicyDate(isoDate, lang) {
 export default function LegalPage({ path, content, banner }) {
   const router = useRouter();
   const [lang, setLang] = useState('vi');
-  const [site, setSite] = useState({ appName: 'Tool Face', operatorName: null, contactEmail: null, siteUrl: '', policyUpdatedAt: null });
+  const [site, setSite] = useState({ appName: 'Tool Social', operatorName: null, contactEmail: null, siteUrl: '', policyUpdatedAt: null });
 
   useEffect(() => {
     if (!router.isReady) return;

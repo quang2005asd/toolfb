@@ -23,7 +23,7 @@ export default function WriteHubPage() {
           <article className="write-card">
             <div className="write-card-icon" aria-hidden="true"><PenLine size={22} /></div>
             <h2>Viết thường</h2>
-            <p>Soạn một bài, xem trước như trên Facebook / TikTok, thêm bình luận mồi, đăng ngay hoặc hẹn giờ.</p>
+            <p>Soạn một bài, xem trước như trên Facebook / TikTok, thêm bình luận bổ sung của Page, đăng ngay hoặc hẹn giờ.</p>
             <ul className="write-card-points">
               <li>Chữ, ảnh, album, video, Reels, Tin</li>
               <li>AI viết hộ theo giọng văn</li>

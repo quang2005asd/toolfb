@@ -333,22 +333,13 @@ export default function BulkUpload() {
 
             {/* Drag & Drop Area */}
             <div
-              className={`file-drop ${isDragOver ? 'dragover' : ''}`}
+              className={`file-drop excel-drop ${isDragOver ? 'dragover' : ''}${file ? ' has-file' : ''}`}
               onDragOver={handleDragOver}
               onDragLeave={handleDragLeave}
               onDrop={handleDrop}
               style={{
                 transition: 'all 0.22s ease',
-                border: isDragOver
-                  ? '2px dashed #2563eb'
-                  : file
-                  ? '1.5px solid rgba(37, 99, 235, 0.45)'
-                  : '1.5px dashed rgba(220, 214, 202, 0.85)',
-                background: isDragOver
-                  ? 'rgba(37, 99, 235, 0.08)'
-                  : file
-                  ? 'rgba(37, 99, 235, 0.03)'
-                  : 'rgba(255, 255, 255, 0.65)',
+                // Màu nền / viền theo giao diện sáng-tối nằm ở .excel-drop (features.css) — (L27)
                 backdropFilter: 'blur(16px)',
                 WebkitBackdropFilter: 'blur(16px)',
                 borderRadius: '16px',
@@ -681,7 +672,7 @@ export default function BulkUpload() {
                       <th style={{ padding: '12px 14px', minWidth: '240px' }}>Nội dung bài viết</th>
                       <th style={{ padding: '12px 14px', width: '160px' }}>Lịch đăng</th>
                       <th style={{ padding: '12px 14px', width: '100px' }}>Media</th>
-                      <th style={{ padding: '12px 14px', width: '90px' }}>Seeding</th>
+                      <th style={{ padding: '12px 14px', width: '90px' }}>Bình luận</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -849,7 +840,7 @@ export default function BulkUpload() {
                         </td>
                         <td style={{ padding: '12px 14px', textAlign: 'center' }}>
                           {post.platform === 'tiktok' ? (
-                            <span className="muted" title="TikTok không áp dụng comment seeding">—</span>
+                            <span className="muted" title="TikTok không áp dụng bình luận bổ sung">—</span>
                           ) : post.commentsCount > 0 ? (
                             <span
                               style={{
@@ -1161,7 +1152,7 @@ export default function BulkUpload() {
               <div className="tip-line">
                 <Check size={16} className="tip-check" />
                 <div>
-                  <strong>Facebook</strong>: Hỗ trợ văn bản, ảnh, video và tối đa <strong>5 bình luận Seeding</strong>.
+                  <strong>Facebook</strong>: Hỗ trợ văn bản, ảnh, video và tối đa <strong>5 bình luận bổ sung của Page</strong>.
                 </div>
               </div>
 

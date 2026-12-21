@@ -29,6 +29,17 @@ function generateId() {
   return 'conv_' + Date.now().toString(36) + '_' + crypto.randomBytes(4).toString('hex');
 }
 
+// (L10) SQLite lưu giờ dạng "YYYY-MM-DD HH:MM:SS" theo giờ máy chủ, không kèm múi giờ; trình duyệt đọc chuỗi đó
+// theo giờ của mình nên lệch (máy chủ UTC → hiện 01:16 thay vì 08:16). Đổi sang ISO có múi giờ trước khi trả về.
+function toIsoTime(value) {
+  if (!value) return value;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  const text = String(value).trim();
+  if (/(?:z|[+-]\d{2}:?\d{2})$/i.test(text)) return text;
+  const parsed = new Date(text.replace(' ', 'T')); // không có múi giờ → Node hiểu là giờ máy chủ, đúng như SQLite đã ghi
+  return Number.isNaN(parsed.getTime()) ? text : parsed.toISOString();
+}
+
 async function listConversations(userId) {
   await ensureSchema();
   const pool = await getPool();
@@ -52,8 +63,8 @@ async function listConversations(userId) {
     return {
       id: row.id,
       title: row.title,
-      created_at: row.created_at,
-      updated_at: row.updated_at,
+      created_at: toIsoTime(row.created_at),
+      updated_at: toIsoTime(row.updated_at),
       message_count: messages.length,
       last_preview: lastMsg ? String(lastMsg.content || lastMsg.text || '').slice(0, 80) : ''
     };
@@ -84,8 +95,8 @@ async function getConversation(userId, conversationId) {
     id: row.id,
     title: row.title,
     messages,
-    created_at: row.created_at,
-    updated_at: row.updated_at
+    created_at: toIsoTime(row.created_at),
+    updated_at: toIsoTime(row.updated_at)
   };
 }
 
@@ -148,6 +159,7 @@ async function renameConversation(userId, conversationId, title) {
 }
 
 module.exports = {
+  toIsoTime,
   listConversations,
   getConversation,
   saveConversation,

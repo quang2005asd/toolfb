@@ -10,6 +10,8 @@ export default function Document() {
             __html: "try{var l=new URLSearchParams(location.search).get('lang');if(l==='en'||(l!=='vi'&&localStorage.getItem('toolfb_lang')==='en')){var d=document.documentElement;d.setAttribute('data-lang-pending','');d.setAttribute('lang','en');setTimeout(function(){d.removeAttribute('data-lang-pending')},2500)}}catch(e){}"
           }}
         />
+        <link rel="icon" href="/logo.svg" type="image/svg+xml" />
+        <meta name="theme-color" content="#2563eb" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link

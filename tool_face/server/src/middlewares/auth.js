@@ -45,6 +45,41 @@ function getSessionSecret() {
   return typeof secret === 'string' && secret.length >= 32 ? secret : null;
 }
 
+// Verify token của Webhook Meta (Callback URL /api/webhooks/messenger và /api/webhooks/facebook).
+// Nhận cả FB_VERIFY_TOKEN và MESSENGER_VERIFY_TOKEN; chưa đặt biến nào thì tự sinh một chuỗi cố định từ SESSION_SECRET
+// (không đổi giữa các lần khởi động) — Admin xem ở Cài đặt → Meta App chung để dán vào Meta App.
+function webhookVerifyTokens() {
+  const configured = [process.env.FB_VERIFY_TOKEN, process.env.MESSENGER_VERIFY_TOKEN]
+    .map((value) => String(value || '').trim())
+    .filter(Boolean);
+  if (configured.length) return [...new Set(configured)];
+  const secret = getSessionSecret();
+  if (!secret) return [];
+  return [`ts_${crypto.createHmac('sha256', secret).update('meta-webhook-verify-token').digest('hex').slice(0, 32)}`];
+}
+
+function webhookVerifyToken() {
+  return webhookVerifyTokens()[0] || null;
+}
+
+function webhookVerifyTokenSource() {
+  if (String(process.env.FB_VERIFY_TOKEN || '').trim()) return 'FB_VERIFY_TOKEN';
+  if (String(process.env.MESSENGER_VERIFY_TOKEN || '').trim()) return 'MESSENGER_VERIFY_TOKEN';
+  return getSessionSecret() ? 'auto' : null;
+}
+
+// Facebook gọi GET Callback URL với hub.verify_token khi Admin bấm "Xác minh và lưu" trong Meta App
+function handleWebhookVerification(req, res) {
+  const provided = String(req.query['hub.verify_token'] || '');
+  const ok = req.query['hub.mode'] === 'subscribe' && provided && webhookVerifyTokens().some((token) => {
+    const a = Buffer.from(token);
+    const b = Buffer.from(provided);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  });
+  if (ok) return res.status(200).send(String(req.query['hub.challenge'] || ''));
+  return res.sendStatus(403);
+}
+
 function authConfiguration() {
   const missing = [];
   if (!process.env.FACEBOOK_APP_ID) missing.push('FACEBOOK_APP_ID');
@@ -184,5 +219,8 @@ module.exports = {
   requirePermission,
   setCookie,
   signSession,
-  verifySession
+  verifySession,
+  handleWebhookVerification,
+  webhookVerifyToken,
+  webhookVerifyTokenSource
 };

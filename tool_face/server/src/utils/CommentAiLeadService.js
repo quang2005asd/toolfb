@@ -47,7 +47,8 @@ async function saveRules(pageId, user, body) {
 }
 
 // ═══ ĐỌC FILE EXCEL / CSV ═══
-// Cột: Dấu thời gian | Groups | Contents | Link Posts | Link Profiles (tìm theo tên cột; không thấy thì theo thứ tự A-E)
+// Cột: Dấu thời gian | Groups | Contents | Link Posts (tìm theo tên cột; không thấy thì theo thứ tự A-D).
+// Cột Link Profiles (link Facebook cá nhân của người đăng) nếu có chỉ dùng để nhận diện cột, KHÔNG lưu (L39: tối thiểu dữ liệu cá nhân).
 function parseLeadSheet(buffer) {
   const workbook = XLSX.read(buffer, { type: 'buffer', cellDates: true });
   const sheet = workbook.Sheets[workbook.SheetNames[0]];
@@ -71,8 +72,7 @@ function parseLeadSheet(buffer) {
       time: time instanceof Date ? time.toISOString() : (time || ''),
       group: typeof group === 'number' ? String(Math.round(group)) : String(group || ''),
       content: content.slice(0, 4000),
-      postUrl: String(cell(row, ix.post) || '').trim().slice(0, 500),
-      profileUrl: String(cell(row, ix.profile) || '').trim().slice(0, 500)
+      postUrl: String(cell(row, ix.post) || '').trim().slice(0, 500)
     });
   }
   return { rows, blank };
@@ -103,13 +103,12 @@ async function importLeads(pageId, buffer) {
         .input('groupId', sql.VarChar(60), r.group.slice(0, 60) || null)
         .input('content', sql.NVarChar(sql.MAX), r.content)
         .input('postUrl', sql.VarChar(500), r.postUrl || null)
-        .input('profileUrl', sql.VarChar(500), r.profileUrl || null)
         .input('postedAt', sql.DateTime2, when && !Number.isNaN(when.getTime()) ? when : null)
         .input('category', sql.VarChar(10), classifyLead(r.content, rules))
         .input('now', sql.DateTime2, now)
         .query(`
           INSERT INTO dbo.CommentAiLeads (page_id, group_id, content, post_url, profile_url, posted_at, category, manual, status, note, created_at)
-          VALUES (@pageId, @groupId, @content, @postUrl, @profileUrl, @postedAt, @category, 0, 'new', '', @now)
+          VALUES (@pageId, @groupId, @content, @postUrl, NULL, @postedAt, @category, 0, 'new', '', @now)
         `);
       added++;
     }
@@ -123,7 +122,7 @@ async function importLeads(pageId, buffer) {
 
 // ═══ DANH SÁCH / CẬP NHẬT ═══
 const mapLead = (r) => ({
-  id: r.id, groupId: r.group_id, content: r.content, postUrl: r.post_url, profileUrl: r.profile_url, postedAt: r.posted_at,
+  id: r.id, groupId: r.group_id, content: r.content, postUrl: r.post_url, postedAt: r.posted_at,
   category: r.category, manual: Boolean(r.manual), status: r.status, assignedTo: r.assigned_to, note: r.note || '', updatedBy: r.updated_by
 });
 

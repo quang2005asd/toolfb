@@ -12,8 +12,7 @@ toolfb/
     ├── deploy/                    Hướng dẫn & cấu hình đưa lên VPS, Meta App, auto-deploy
     ├── eval/                      Dữ liệu đánh giá AI Studio
     ├── docker-compose.yml         Chạy thử trên máy
-    ├── docker-compose.shared.yml  VPS dùng chung với website khác (bản đang chạy thật)
-    └── docker-compose.prod.yml    VPS riêng, Caddy tự cấp HTTPS
+    └── docker-compose.shared.yml  VPS dùng chung với website khác (bản đang chạy thật)
 ```
 
 ## Quy tắc làm việc nhóm (tránh xung đột)

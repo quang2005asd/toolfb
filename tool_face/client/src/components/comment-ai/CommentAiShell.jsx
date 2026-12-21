@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { Bot } from 'lucide-react';
 import MainLayout from '../layout/MainLayout';
+import useAuth from '../../hooks/useAuth';
 import AiStudioSwitch from './AiStudioSwitch';
 import channelApi from '../../services/channelApi';
 import commentAiApi, { apiMessage } from '../../services/commentAiApi';
@@ -88,7 +89,10 @@ function ModeBar({ pageId }) {
 /** Khung chung của phần "Trả lời bình luận" trong AI Studio. */
 export default function CommentAiShell({ title, children }) {
   const router = useRouter();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
   const [channels, setChannels] = useState([]);
+  const [hiddenCount, setHiddenCount] = useState(0);
   const [pageId, setPageId] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -98,7 +102,11 @@ export default function CommentAiShell({ title, children }) {
     channelApi.list()
       .then((res) => {
         if (cancelled) return;
-        const list = res.channels || [];
+        // Chỉ hiện Page mà tài khoản Facebook đã kết nối có quyền kiểm duyệt bình luận (MODERATE/MANAGE);
+        // máy chủ cũng chặn các Page còn lại
+        const all = res.channels || [];
+        const list = isAdmin ? all : all.filter((c) => c.canModerate !== false);
+        setHiddenCount(all.length - list.length);
         setChannels(list);
         const saved = window.localStorage.getItem(STORAGE_KEY);
         setPageId(list.some((c) => String(c.id) === saved) ? saved : (list[0] ? String(list[0].id) : ''));
@@ -106,7 +114,7 @@ export default function CommentAiShell({ title, children }) {
       .catch((err) => { if (!cancelled) setError(err.response?.data?.message || 'Không tải được danh sách Fanpage.'); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, []);
+  }, [isAdmin]);
 
   const changePage = (id) => { setPageId(id); window.localStorage.setItem(STORAGE_KEY, id); };
 
@@ -123,6 +131,12 @@ export default function CommentAiShell({ title, children }) {
     <MainLayout title={title} actions={pageSelect}>
       <AiStudioSwitch current="comments" />
       {error && <div className="notice" style={{ marginBottom: 14, borderColor: 'rgba(239, 68, 68, 0.4)', color: '#ef4444' }}>{error}</div>}
+
+      {hiddenCount > 0 && (
+        <div className="notice" style={{ marginBottom: 14 }}>
+          {hiddenCount} Fanpage không hiện ở đây vì tài khoản Facebook đã kết nối không có quyền kiểm duyệt bình luận trên Page đó.
+        </div>
+      )}
 
       {!loading && !pageId && !error && (
         <section className="panel" style={{ padding: 28, textAlign: 'center' }}>

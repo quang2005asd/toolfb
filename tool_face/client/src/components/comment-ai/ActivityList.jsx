@@ -5,15 +5,28 @@ import { Notice, formatTime } from './CommentAiShell';
 import commentAiApi, { apiMessage } from '../../services/commentAiApi';
 
 const REASON = {
-  page_comment: 'Bình luận của Page, bỏ qua',
+  page_comment: 'Bình luận của chính Page, bỏ qua',
   thread_reply: 'Bình luận trong luồng do tool tạo, bỏ qua',
   no_template_match: 'Không có mẫu phù hợp, bỏ qua',
   reply_disabled: 'Đang tắt trả lời, bỏ qua',
-  ai_disabled: 'Đang tắt trả lời, bỏ qua'
+  ai_disabled: 'Đang tắt trả lời, bỏ qua',
+  too_short: 'Bình luận quá ngắn, bỏ qua',
+  unknown_sender: 'Không xác định được người gửi, bỏ qua để tránh trả lời nhầm',
+  profanity_skipped: 'Bình luận tục tĩu, không tự trả lời — chủ Page tự xử lý',
+  profanity_hidden: 'Bình luận tục tĩu, đã ẩn trên Facebook',
+  profanity_hide_failed: 'Bình luận tục tĩu, không ẩn được (thiếu quyền) — chủ Page tự xử lý',
+  negative_skipped: 'Bình luận tiêu cực / phàn nàn, không tự trả lời — chủ Page tự xử lý',
+  negative_hidden: 'Bình luận tiêu cực, đã ẩn trên Facebook',
+  negative_hide_failed: 'Bình luận tiêu cực, không ẩn được (thiếu quyền) — chủ Page tự xử lý'
 };
-const FILTERS = [['all', 'Tất cả'], ['done', 'Đã trả lời'], ['skipped', 'Bỏ qua'], ['failed', 'Lỗi']];
+const FILTERS = [['all', 'Tất cả'], ['done', 'Đã trả lời'], ['skipped', 'Bỏ qua'], ['attention', 'Cần chủ Page xem'], ['failed', 'Lỗi'], ['admin', 'Thao tác quản trị']];
+
+// Dòng ghi thao tác thêm / sửa / xóa mẫu (bản cũ ghi kind 'template' không có comment_id)
+export const isAdminLog = (log) => log.kind === 'admin' || (log.kind === 'template' && !log.comment_id);
+const needsAttention = (log) => /^(negative|profanity)_/.test(String(log.error || ''));
 
 export function describe(log) {
+  if (isAdminLog(log)) return `Thao tác quản trị${log.actor_name ? ` · ${log.actor_name}` : ''}`;
   if (log.status === 'done') return log.kind === 'template' ? `Đã trả lời bằng mẫu${log.template_name ? ` “${log.template_name}”` : ''}` : 'Đã trả lời bằng AI';
   if (log.status === 'skipped') return REASON[log.error] || log.error || 'Bỏ qua';
   if (log.status === 'failed') return `Chưa trả lời được: ${log.error || 'lỗi tạm thời'}`;
@@ -25,6 +38,7 @@ export default function ActivityList({ pageId, onLoaded }) {
   const router = useRouter();
   const [logs, setLogs] = useState([]);
   const [filter, setFilter] = useState('all');
+  const [showPageComments, setShowPageComments] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState(null);
   const [selectedIds, setSelectedIds] = useState([]);
@@ -113,7 +127,14 @@ export default function ActivityList({ pageId, onLoaded }) {
     router.push('/comment-ai/templates');
   };
 
-  const shown = logs.filter((l) => filter === 'all' || l.status === filter);
+  const shown = logs.filter((l) => {
+    if (filter === 'admin') return isAdminLog(l);
+    if (isAdminLog(l)) return false;
+    // Bình luận của chính Page ẩn mặc định để nhật ký không bị lặp
+    if (!showPageComments && l.error === 'page_comment') return false;
+    if (filter === 'attention') return needsAttention(l);
+    return filter === 'all' || l.status === filter;
+  });
   return (
     <section className="panel">
       <div className="panel-heading">
@@ -133,6 +154,10 @@ export default function ActivityList({ pageId, onLoaded }) {
           {FILTERS.map(([key, label]) => (
             <button key={key} type="button" aria-pressed={filter === key} className={`button ${filter === key ? 'button-primary' : 'button-secondary'}`} onClick={() => setFilter(key)}>{label}</button>
           ))}
+          <label style={{ display: 'inline-flex', gap: 6, alignItems: 'center', marginLeft: 'auto' }}>
+            <input type="checkbox" checked={showPageComments} onChange={(e) => setShowPageComments(e.target.checked)} />
+            <span className="muted">Hiện bình luận của chính Page</span>
+          </label>
         </div>
         {!loading && shown.length === 0 && <span className="muted">Chưa có hoạt động nào trong mục này. Khi khách bình luận, kết quả sẽ hiện ở đây.</span>}
         {shown.map((l) => (
@@ -152,7 +177,7 @@ export default function ActivityList({ pageId, onLoaded }) {
               {l.reply && <div style={{ color: 'var(--blue)', whiteSpace: 'pre-wrap' }}>↳ {l.reply}</div>}
             </div>
             <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
-              {l.comment_id && l.reply && <button type="button" className="button button-secondary" onClick={() => saveAsTemplate(l)}>Lưu thành mẫu</button>}
+              {l.comment_id && l.reply && !isAdminLog(l) && <button type="button" className="button button-secondary" onClick={() => saveAsTemplate(l)}>Lưu thành mẫu</button>}
               <button type="button" className="button button-quiet" onClick={() => remove(l.id)} aria-label="Xóa dòng này" title="Xóa"><Trash2 size={14} /></button>
             </div>
           </div>

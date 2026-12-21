@@ -184,7 +184,8 @@ function SettingsPanel({ pageId }) {
         tone: settings.tone,
         shop: settings.shop,
         onlyTemplates: settings.onlyTemplates,
-        vars: settings.vars
+        vars: settings.vars,
+        negativeAction: settings.negativeAction
       });
       setChat((prev) => prev.map((x) => (x.id === item.id ? { ...x, result: res } : x)));
     } catch (err) {
@@ -221,6 +222,21 @@ function SettingsPanel({ pageId }) {
               <span className="ar-switch" aria-hidden="true" />
             </label>
           )}
+
+          <div>
+            <label className="field-label" htmlFor="comment-ai-negative">Bình luận tiêu cực / tục tĩu</label>
+            <select
+              id="comment-ai-negative"
+              className="field"
+              value={settings.negativeAction || 'skip'}
+              onChange={(e) => update({ negativeAction: e.target.value })}
+            >
+              <option value="skip">Bỏ qua, để tôi tự xử lý (khuyên dùng)</option>
+              <option value="hide">Ẩn bình luận trên Facebook</option>
+              <option value="reply">Vẫn trả lời tự động</option>
+            </select>
+            <small className="muted">Bình luận bị bỏ qua hoặc ẩn hiện trong mục &quot;Cần chủ Page xem&quot; ở Tổng quan. Ẩn bình luận cần quyền quản lý tương tác trên Page.</small>
+          </div>
 
           <div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>

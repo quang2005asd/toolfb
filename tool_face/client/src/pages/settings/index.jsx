@@ -112,6 +112,13 @@ export default function SettingsPage() {
   const [passwordForm, setPasswordForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
   const [passwordNotice, setPasswordNotice] = useState({ type: '', text: '' });
   const [savingPassword, setSavingPassword] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [dataNotice, setDataNotice] = useState({ type: '', text: '' });
+  const [clock, setClock] = useState(null);
 
   useEffect(() => {
     if (user) setProfileForm({ displayName: user.name || '', email: user.email || '' });
@@ -334,6 +341,58 @@ export default function SettingsPage() {
     }
   };
 
+  // (L11) Giờ máy chủ chạy theo thời gian thực: lấy độ lệch so với máy người dùng một lần rồi tự cập nhật mỗi giây
+  const serverTime = data?.system?.serverTime;
+  useEffect(() => {
+    if (!serverTime) return undefined;
+    const offset = new Date(serverTime).getTime() - Date.now();
+    const tick = () => setClock(new Date(Date.now() + offset));
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [serverTime]);
+
+  // (L16) Xuất dữ liệu của tôi
+  const handleExportData = async () => {
+    setExporting(true);
+    setDataNotice({ type: '', text: '' });
+    try {
+      const payload = await userApi.exportMyData();
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `tool-social-du-lieu-${user?.username || 'tai-khoan'}-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setDataNotice({ type: 'success', text: 'Đã tải xuống file dữ liệu của bạn (không gồm token Facebook và cookie).' });
+    } catch (err) {
+      setDataNotice({ type: 'error', text: err.response?.data?.message || 'Không xuất được dữ liệu, vui lòng thử lại.' });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  // (L16) Xóa tài khoản: nhập lại mật khẩu và gõ XÓA để xác nhận
+  const handleDeleteAccount = async (e) => {
+    e.preventDefault();
+    if (deleteConfirmText.trim().toUpperCase() !== 'XÓA') {
+      setDataNotice({ type: 'error', text: 'Hãy gõ chữ XÓA để xác nhận.' });
+      return;
+    }
+    setDeleting(true);
+    setDataNotice({ type: '', text: '' });
+    try {
+      await userApi.deleteMyAccount(deletePassword);
+      window.location.href = '/login?accountDeleted=1';
+    } catch (err) {
+      setDataNotice({ type: 'error', text: err.response?.data?.message || 'Không xóa được tài khoản.' });
+      setDeleting(false);
+    }
+  };
+
   return (
     <MainLayout
       title="Cài đặt hệ thống"
@@ -478,7 +537,7 @@ export default function SettingsPage() {
                   </div>
                   <div>
                     <label className="field-label" htmlFor="pw-new">Mật khẩu mới</label>
-                    <input id="pw-new" type="password" className="field" value={passwordForm.newPassword} onChange={(e) => setPasswordForm({ ...passwordForm, newPassword: e.target.value })} placeholder="Tối thiểu 6 ký tự" autoComplete="new-password" required />
+                    <input id="pw-new" type="password" className="field" value={passwordForm.newPassword} onChange={(e) => setPasswordForm({ ...passwordForm, newPassword: e.target.value })} placeholder="Tối thiểu 8 ký tự, có chữ và số" autoComplete="new-password" minLength={8} required />
                   </div>
                   <div>
                     <label className="field-label" htmlFor="pw-confirm">Xác nhận mật khẩu mới</label>
@@ -491,6 +550,53 @@ export default function SettingsPage() {
                   </button>
                 </div>
               </form>
+            </section>
+
+            {/* (L16) Dữ liệu của tôi: xuất và xóa tài khoản */}
+            <section className="panel">
+              <div className="panel-heading">
+                <h2><Database size={16} style={{ verticalAlign: 'middle', marginRight: 8, color: 'var(--blue)' }} />Dữ liệu của tôi</h2>
+              </div>
+              <div className="panel-body" style={{ display: 'grid', gap: 14 }}>
+                {dataNotice.text && <InlineNotice notice={dataNotice} />}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                  <span className="muted" style={{ fontSize: 12.5, flex: '1 1 260px' }}>
+                    Tải về toàn bộ thông tin tài khoản, Fanpage đã kết nối, bài đăng và bản nháp AI của bạn dưới dạng file JSON.
+                  </span>
+                  <button type="button" className="button button-secondary" onClick={handleExportData} disabled={exporting}>
+                    <ExternalLink size={15} /> {exporting ? 'Đang xuất…' : 'Xuất dữ liệu của tôi'}
+                  </button>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', borderTop: '1px solid var(--line)', paddingTop: 14 }}>
+                  <span className="muted" style={{ fontSize: 12.5, flex: '1 1 260px' }}>
+                    Xóa vĩnh viễn tài khoản, gỡ kết nối Facebook và xóa bài đăng, bản nháp, hội thoại AI của bạn. Không thể khôi phục.
+                  </span>
+                  <button type="button" className="button button-danger" onClick={() => { setDeleteOpen((open) => !open); setDataNotice({ type: '', text: '' }); }}>
+                    <ShieldAlert size={15} /> Xóa tài khoản
+                  </button>
+                </div>
+                {deleteOpen && (
+                  <form onSubmit={handleDeleteAccount} style={{ display: 'grid', gap: 10, padding: 14, borderRadius: 12, border: '1px solid rgba(239, 68, 68, 0.45)', background: 'rgba(239, 68, 68, 0.06)' }}>
+                    <strong style={{ color: '#ef4444' }}>Xác nhận xóa tài khoản @{user?.username}</strong>
+                    <div className="settings-form-grid">
+                      <div>
+                        <label className="field-label" htmlFor="delete-password">Mật khẩu hiện tại</label>
+                        <input id="delete-password" type="password" className="field" value={deletePassword} onChange={(e) => setDeletePassword(e.target.value)} autoComplete="current-password" required />
+                      </div>
+                      <div>
+                        <label className="field-label" htmlFor="delete-confirm">Gõ XÓA để xác nhận</label>
+                        <input id="delete-confirm" className="field" value={deleteConfirmText} onChange={(e) => setDeleteConfirmText(e.target.value)} placeholder="XÓA" required />
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                      <button type="button" className="button button-secondary" onClick={() => setDeleteOpen(false)} disabled={deleting}>Hủy</button>
+                      <button type="submit" className="button button-danger" disabled={deleting || !deletePassword}>
+                        {deleting ? 'Đang xóa…' : 'Xóa vĩnh viễn'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
             </section>
 
             {/* Quyền hạn theo vai trò */}
@@ -1042,18 +1148,20 @@ export default function SettingsPage() {
 
       {/* ═══ TAB 4: HỆ THỐNG & GIAO DIỆN ═══ */}
       {activeTab === 'system' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.2fr) minmax(300px, 0.8fr)', gap: 20 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: canManageSystem ? 'minmax(0, 1.2fr) minmax(300px, 0.8fr)' : 'minmax(0, 1fr)', gap: 20 }}>
           <section className="panel">
             <div className="panel-heading">
               <h2><Palette size={16} style={{ verticalAlign: 'middle', marginRight: 8, color: '#00f2fe' }} />Tùy chọn giao diện & Hiệu ứng</h2>
             </div>
             <div className="panel-body">
+              {/* (L19) Công tắc áp dụng cho toàn hệ thống: chỉ hiện với Quản trị viên */}
+              {canManageSystem && (
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 0', borderBottom: '1px solid var(--line)' }}>
                 <div>
-                  <strong style={{ color: 'var(--ink)', display: 'block', marginBottom: 4 }}>Hiệu ứng đèn viền LED RGB chạy tròn (spinLED)</strong>
+                  <strong style={{ color: 'var(--ink)', display: 'block', marginBottom: 4 }}>Hiệu ứng viền đèn nhiều màu</strong>
                   <span className="muted" style={{ fontSize: 12 }}>
                     Hiển thị dải viền LED RGB xoay tròn nhiều màu ở thẻ banner, nút AI Writer và các Fanpage đã chọn.
-                    {!canManageSystem && ' Áp dụng cho toàn hệ thống — chỉ Quản trị viên được thay đổi.'}
+                    {' '}Áp dụng cho toàn hệ thống.
                   </span>
                 </div>
                 <label style={{ position: 'relative', display: 'inline-block', width: 44, height: 24, cursor: canManageSystem ? 'pointer' : 'not-allowed', opacity: canManageSystem ? 1 : 0.55 }}>
@@ -1093,10 +1201,11 @@ export default function SettingsPage() {
                   </span>
                 </label>
               </div>
+              )}
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px 0', borderBottom: '1px solid var(--line)' }}>
                 <div>
-                  <strong style={{ color: 'var(--ink)', display: 'block', marginBottom: 4 }}>Bộ nhớ đệm trình duyệt (Client Cache)</strong>
+                  <strong style={{ color: 'var(--ink)', display: 'block', marginBottom: 4 }}>Bộ nhớ đệm trình duyệt</strong>
                   <span className="muted" style={{ fontSize: 12 }}>
                     Xóa cache dữ liệu tạm thời trên trình duyệt để tải lại thông tin mới nhất.
                   </span>
@@ -1126,35 +1235,35 @@ export default function SettingsPage() {
             </div>
           </section>
 
-          {/* Trạng thái dịch vụ máy chủ */}
+          {/* (L01) Trạng thái máy chủ chỉ dành cho Quản trị viên; không hiện cổng / công nghệ bên trong */}
+          {canManageSystem && (
           <section className="panel">
             <div className="panel-heading">
               <h2><Server size={16} style={{ verticalAlign: 'middle', marginRight: 8, color: '#00f2fe' }} />Trạng thái hệ thống</h2>
               <span className="status-pill published">Hoạt động</span>
             </div>
             <div className="panel-body" style={{ fontSize: 12.5 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
-                <span className="muted" style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Globe2 size={14} /> Frontend UI:</span>
-                <span style={{ color: '#10b981', fontWeight: 700 }}>Next.js (Port 3000)</span>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid var(--line)' }}>
+                <span className="muted" style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Server size={14} /> Máy chủ:</span>
+                <span style={{ color: '#10b981', fontWeight: 700 }}>Node {data.system.nodeVersion || '—'}</span>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
-                <span className="muted" style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Server size={14} /> Backend API:</span>
-                <span style={{ color: '#10b981', fontWeight: 700 }}>Express Node {data.system.nodeVersion || 'v22'} (Port 5000)</span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid var(--line)' }}>
                 <span className="muted" style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Database size={14} /> Cơ sở dữ liệu:</span>
-                <span style={{ color: '#10b981', fontWeight: 700 }}>{data.system.database || 'SQLite'}</span>
+                <span style={{ color: '#10b981', fontWeight: 700 }}>{data.system.database || '—'}</span>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid var(--line)' }}>
                 <span className="muted" style={{ display: 'flex', alignItems: 'center', gap: 6 }}><HardDrive size={14} /> Hàng đợi đăng bài:</span>
-                <span style={{ color: '#10b981', fontWeight: 700 }}>Redis & BullMQ (Port 6379)</span>
+                <span style={{ color: '#10b981', fontWeight: 700 }}>{data.system.queueMode || '—'}</span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 0' }}>
-                <span className="muted" style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Clock size={14} /> Giờ máy chủ:</span>
-                <span style={{ color: 'var(--ink)' }}>{new Date().toLocaleTimeString('vi-VN')}</span>
+                <span className="muted" style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Clock size={14} /> Giờ máy chủ (UTC+7):</span>
+                <span style={{ color: 'var(--ink)', fontVariantNumeric: 'tabular-nums' }}>
+                  {clock ? clock.toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : '—'}
+                </span>
               </div>
             </div>
           </section>
+          )}
         </div>
       )}
     </MainLayout>

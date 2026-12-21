@@ -43,6 +43,13 @@ const SCOPE_TEXT = {
   user: 'Bạn đang xem số liệu bài đăng của riêng bạn.'
 };
 import { resolveMediaUrl } from '../components/AiImageStudioModal';
+import { readLang } from '../i18n/language';
+
+// (L25) Nhãn ngày trong tuần: "T2…CN" không có dấu tiếng Việt nên bộ dịch không tự đổi — chọn theo ngôn ngữ
+const DAY_LABELS = {
+  vi: ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'],
+  en: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+};
 
 function parseDateSafe(val) {
   if (!val) return null;
@@ -94,12 +101,17 @@ export default function DashboardHomePage() {
 
   // Time-based greeting
   const [timeGreeting, setTimeGreeting] = useState('');
+  const [lang, setLang] = useState('vi');
+  useEffect(() => { setLang(readLang()); }, []);
+  const dayLabels = DAY_LABELS[lang] || DAY_LABELS.vi;
   const [formattedToday, setFormattedToday] = useState('');
 
   useEffect(() => {
     const now = new Date();
     const hour = now.getHours();
-    if (hour >= 5 && hour < 12) {
+    if (hour < 5) {
+      setTimeGreeting('Xin chào');
+    } else if (hour < 12) {
       setTimeGreeting('Chào buổi sáng');
     } else if (hour >= 12 && hour < 18) {
       setTimeGreeting('Chào buổi chiều');
@@ -191,15 +203,7 @@ export default function DashboardHomePage() {
 
   // Compute 7-day distribution from posts
   const dayStats = useMemo(() => {
-    const days = [
-      { label: 'T2', count: 0, dayIndex: 1 },
-      { label: 'T3', count: 0, dayIndex: 2 },
-      { label: 'T4', count: 0, dayIndex: 3 },
-      { label: 'T5', count: 0, dayIndex: 4 },
-      { label: 'T6', count: 0, dayIndex: 5 },
-      { label: 'T7', count: 0, dayIndex: 6 },
-      { label: 'CN', count: 0, dayIndex: 0 }
-    ];
+    const days = [1, 2, 3, 4, 5, 6, 0].map((dayIndex, i) => ({ label: dayLabels[i], count: 0, dayIndex }));
 
     posts.forEach((p) => {
       const date = parseDateSafe(p.scheduled_at) || parseDateSafe(p.created_at);
@@ -212,7 +216,7 @@ export default function DashboardHomePage() {
 
     const maxCount = Math.max(1, ...days.map((d) => d.count));
     return { days, maxCount };
-  }, [posts]);
+  }, [posts, dayLabels]);
 
   // Success rate
   const successRate = useMemo(() => {
@@ -653,7 +657,7 @@ export default function DashboardHomePage() {
                       {chan.name}
                     </div>
                     <div className="dashboard-channel-sub">
-                      <ShieldCheck size={12} color="#10b981" /> Token vĩnh viễn
+                      <ShieldCheck size={12} color="#10b981" /> Token còn hiệu lực
                     </div>
                   </div>
                 </div>
@@ -856,7 +860,7 @@ export default function DashboardHomePage() {
                 </div>
                 {loading ? (
                   <div className="dashboard-chart-cols">
-                    {['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map((day, idx) => (
+                    {dayLabels.map((day, idx) => (
                       <div className="dashboard-chart-col" key={day}>
                         <div
                           className="skeleton-shimmer dashboard-chart-pillar"
@@ -891,7 +895,7 @@ export default function DashboardHomePage() {
                 )}
               </div>
               <p style={{ margin: '12px 0 0', fontSize: 11.5, color: 'var(--dim)', lineHeight: 1.4 }}>
-                💡 <strong>Mẹo tương tác:</strong> Các khung giờ vàng <strong>09:30 - 11:30</strong> và <strong>19:30 - 21:00</strong> đạt tỷ lệ phân phối thuật toán Facebook cao nhất.
+                💡 <strong>Mẹo:</strong> Thử đăng vào các khung <strong>09:30 - 11:30</strong> và <strong>19:30 - 21:00</strong>, rồi so sánh trong Báo cáo để tìm giờ phù hợp nhất với người theo dõi Page của bạn.
               </p>
             </div>
           </section>

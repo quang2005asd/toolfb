@@ -1,6 +1,6 @@
 # Tool Social (Tool Face)
 
-Quản lý Fanpage Facebook, Instagram và TikTok trên một giao diện: lên lịch đăng bài, đăng hàng loạt từ Excel, seeding bình luận, hộp thư Messenger / Instagram, trả lời tự động, AI Studio viết bài, AI Bình luận. Bản chạy thật: https://toolsocial.store.
+Quản lý Fanpage Facebook, Instagram (và TikTok — thử nghiệm) trên một giao diện: lên lịch đăng bài, đăng hàng loạt từ Excel, bình luận bổ sung của Page, hộp thư Messenger / Instagram, trả lời tự động, AI Studio viết bài, AI Bình luận. Bản chạy thật: https://toolsocial.store.
 
 > Quy tắc làm việc nhóm (cách push lên `main`, kiểm tra trước khi push, những thư mục không được di chuyển): xem [README ở thư mục gốc repo](../README.md).
 
@@ -12,7 +12,7 @@ Quản lý Fanpage Facebook, Instagram và TikTok trên một giao diện: lên 
 |---|---|
 | **Bảng tin** | Tổng quan bài đăng, kênh, tin nhắn |
 | **AI Studio** | Viết bài theo giọng văn, gắn hashtag / emoji, tạo ảnh AI, kiểm duyệt nội dung theo ngành, KB-facts (kho dữ kiện khách hàng / sản phẩm) |
-| **Viết bài** (`/post-planner/write`) | Chọn chức năng từ lớn đến nhỏ: **Viết thường** (một bài: chữ, ảnh, album, video, Reels, Tin; Facebook & TikTok; bình luận mồi) · **Viết hàng loạt** — *TikTok · Reels · Shorts*, *Ảnh & video thường*, *Tin (Story)*: tải nhiều file, mỗi file một bài, tự giãn giờ đăng; hoặc *Nhập từ file Excel* · **Viết blog** (bài dài có tiêu đề / các mục / ảnh bìa, AI lập dàn ý & viết, tự lưu nháp) |
+| **Viết bài** (`/post-planner/write`) | Chọn chức năng từ lớn đến nhỏ: **Viết thường** (một bài: chữ, ảnh, album, video, Reels, Tin; Facebook & TikTok; bình luận bổ sung của Page) · **Viết hàng loạt** — *TikTok · Reels · Shorts*, *Ảnh & video thường*, *Tin (Story)*: tải nhiều file, mỗi file một bài, tự giãn giờ đăng; hoặc *Nhập từ file Excel* · **Viết blog** (bài dài có tiêu đề / các mục / ảnh bìa, AI lập dàn ý & viết, tự lưu nháp) |
 | **Lịch đăng / Bài đăng** | Xem lịch, danh sách, trạng thái từng bài |
 | **Tin nhắn** | Hộp thư Messenger + Instagram Direct, trả lời tự động (mẫu cố định hoặc AI), câu hỏi gợi ý (Ice Breakers) |
 | **Báo cáo** | Báo cáo kênh: lượt xem (tách trả phí / tự nhiên, người theo dõi / người lạ), người xem, tương tác, người theo dõi mới, bài đã đăng — so với kỳ trước, 7 / 14 / 30 ngày, bài viết nổi bật |
@@ -182,7 +182,7 @@ Báo cáo dùng chỉ số “Lượt xem / Người xem” mới của Meta (`p
 
 **Hộp thư Messenger + Instagram hoạt động thế nào?**
 - Token Fanpage cần quyền `pages_messaging` (và `instagram_manage_messages` cho Instagram). Instagram còn phải bật *Cho phép truy cập tin nhắn* trong ứng dụng Instagram (Cài đặt → Tin nhắn và lượt phản hồi tin → Công cụ đã kết nối).
-- Server tự đồng bộ mỗi `MESSENGER_SYNC_INTERVAL_SECONDS` giây (mặc định 5, đặt 0 để tắt), tự giãn nhịp khi Facebook báo giới hạn. Có HTTPS thì khai báo webhook để nhận tin gần như tức thì: Callback URL `https://<tên-miền>/api/webhooks/messenger`, Verify Token = `MESSENGER_VERIFY_TOKEN` (chi tiết trong `deploy/META-APP-REVIEW.md`).
+- Server tự đồng bộ mỗi `MESSENGER_SYNC_INTERVAL_SECONDS` giây (mặc định 5, đặt 0 để tắt), tự giãn nhịp khi Facebook báo giới hạn. Có HTTPS thì khai báo webhook để nhận tin gần như tức thì: Callback URL `https://<tên-miền>/api/webhooks/messenger`, Verify Token = `MESSENGER_VERIFY_TOKEN` (Admin xem lại giá trị đang dùng ở **Cài đặt → Meta App chung**; chi tiết trong `deploy/META-APP-REVIEW.md`).
 - Facebook chỉ cho Page trả lời trong **24 giờ** kể từ tin cuối của khách.
 
 **Trả lời tự động hoạt động thế nào?**

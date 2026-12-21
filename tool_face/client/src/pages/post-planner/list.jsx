@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/router';
 import MainLayout from '../../components/layout/MainLayout';
 import postApi from '../../services/postApi';
 import channelApi from '../../services/channelApi';
@@ -22,7 +23,9 @@ import {
   Ban,
   Image as ImageIcon,
   Film,
-  FileText
+  FileText,
+  ShieldCheck,
+  XCircle
 } from 'lucide-react';
 import { resolveMediaUrl } from '../../components/AiImageStudioModal';
 import PlatformIcon from '../../components/PlatformIcon';
@@ -371,7 +374,7 @@ function PostDetailModal({ postId, onClose, onRefresh, channelName }) {
                 <div style={{ background: 'rgba(254, 44, 85, 0.08)', border: '1px solid rgba(254, 44, 85, 0.25)', borderRadius: 12, padding: 14 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <CheckCircle2 size={16} color="#FE2C55" /> Đã xuất bản lên TikTok (qua Puppeteer tự động)
+                      <CheckCircle2 size={16} color="#FE2C55" /> Đã xuất bản lên TikTok
                     </span>
                     <a
                       href="/api/media/tiktok_debug_5_final_result.png"
@@ -450,7 +453,7 @@ function PostDetailModal({ postId, onClose, onRefresh, channelName }) {
               {/* Seeding Comments */}
               {Array.isArray(post.comments) && post.comments.length > 0 && (
                 <div>
-                  <label className="field-label">Seeding Comments ({post.comments.length}):</label>
+                  <label className="field-label">Bình luận bổ sung của Page ({post.comments.length}):</label>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     {post.comments.map((cm, idx) => (
                       <div key={idx} style={{ padding: '8px 12px', background: 'rgba(255, 255, 255, 0.02)', border: '1px solid rgba(255, 255, 255, 0.06)', borderRadius: 8, fontSize: 12.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -467,7 +470,7 @@ function PostDetailModal({ postId, onClose, onRefresh, channelName }) {
                 <div style={{ background: 'rgba(0, 242, 254, 0.04)', border: '1px solid rgba(0, 242, 254, 0.25)', borderRadius: 10, padding: 14 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                     <span style={{ fontSize: 13, fontWeight: 700, color: '#00f2fe', display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <MessageCircle size={15} /> Gửi Comment Seeding tức thì lên Facebook
+                      <MessageCircle size={15} /> Đăng bình luận của Page ngay lên Facebook
                     </span>
                     <span className="muted" style={{ fontSize: 11 }}>Bình luận trực tiếp bằng quyền Page</span>
                   </div>
@@ -526,10 +529,16 @@ function PostDetailModal({ postId, onClose, onRefresh, channelName }) {
   );
 }
 
+const STATUS_FILTERS = ['all', 'pending', 'publishing', 'published', 'failed', 'cancelled', 'pending_review', 'rejected'];
+
 export default function PostListPage() {
   const { can } = useAuth();
+  const router = useRouter();
   // Quản lý / Admin thấy cả bài của cấp dưới nên cần cột người tạo
   const showAuthor = can(PERMISSIONS.POSTS_TEAM);
+  // (L37) Quản lý / Quản trị viên duyệt bài "Chờ duyệt"
+  const canReview = can(PERMISSIONS.POSTS_TEAM);
+  const [reviewingId, setReviewingId] = useState(null);
   const columnCount = showAuthor ? 8 : 7;
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -545,6 +554,16 @@ export default function PostListPage() {
   const [publishingId, setPublishingId] = useState(null);
   const [toastNotice, setToastNotice] = useState('');
   const pageSize = 10;
+
+  // Mở thẳng một bộ lọc từ đường dẫn, vd. /post-planner/list?status=pending_review (từ chuông Thông báo)
+  useEffect(() => {
+    if (!router.isReady) return;
+    const requested = typeof router.query.status === 'string' ? router.query.status : '';
+    if (STATUS_FILTERS.includes(requested)) {
+      setPage(1);
+      setStatusFilter(requested);
+    }
+  }, [router.isReady, router.query.status]);
 
   const fetchPosts = useCallback(async () => {
     setLoading(true);
@@ -580,13 +599,13 @@ export default function PostListPage() {
   const handlePublishNow = async (id) => {
     const postItem = posts.find((p) => p.id === id);
     const isTikTok = postItem?.platform === 'tiktok' || postItem?.page_id?.startsWith('tt_');
-    const platformLabel = isTikTok ? 'kênh TikTok (qua Puppeteer)' : 'Fanpage Facebook';
+    const platformLabel = isTikTok ? 'kênh TikTok' : 'Fanpage Facebook';
     if (!confirm(`Bạn có chắc chắn muốn xuất bản bài viết này lên ${platformLabel} ngay lập tức?`)) return;
     setPublishingId(id);
     setToastNotice('');
     try {
       await postApi.triggerPostNow(id);
-      setToastNotice(`🚀 Đã gửi yêu cầu đăng ngay bài viết #${id}! Đang xử lý xuất bản lên ${isTikTok ? 'TikTok (Puppeteer)' : 'Facebook'}...`);
+      setToastNotice(`🚀 Đã gửi yêu cầu đăng ngay bài viết #${id}! Đang xử lý xuất bản lên ${isTikTok ? 'TikTok' : 'Facebook'}...`);
       // Đợi 2.5 giây để scheduler kích hoạt và cập nhật danh sách
       setTimeout(async () => {
         await fetchPosts();
@@ -609,6 +628,27 @@ export default function PostListPage() {
       fetchPosts();
     } catch (err) {
       alert('Lỗi khi hủy lịch: ' + (err.response?.data?.message || err.message));
+    }
+  };
+
+  const handleReview = async (id, action) => {
+    let reason = '';
+    if (action === 'reject') {
+      reason = window.prompt('Lý do từ chối (người tạo bài sẽ thấy lý do này):', '') ?? null;
+      if (reason === null) return;
+    } else if (!confirm('Duyệt bài này? Bài sẽ được đăng đúng giờ đã hẹn (hoặc ngay nếu giờ hẹn đã qua).')) {
+      return;
+    }
+    setReviewingId(id);
+    try {
+      const res = await postApi.reviewPost(id, action, reason);
+      setToastNotice(res.message || (action === 'approve' ? 'Đã duyệt bài.' : 'Đã từ chối bài.'));
+      setTimeout(() => setToastNotice(''), 6000);
+      await fetchPosts();
+    } catch (err) {
+      alert('Không xử lý được: ' + (err.response?.data?.message || err.message));
+    } finally {
+      setReviewingId(null);
     }
   };
 
@@ -648,6 +688,10 @@ export default function PostListPage() {
         return <span className="status-pill failed">Thất bại</span>;
       case 'cancelled':
         return <span className="status-pill" style={{ background: 'rgba(234, 179, 8, 0.15)', color: '#eab308', border: '1px solid rgba(234, 179, 8, 0.3)' }}>Đã hủy</span>;
+      case 'pending_review':
+        return <span className="status-pill" style={{ background: 'rgba(168, 85, 247, 0.15)', color: '#a855f7', border: '1px solid rgba(168, 85, 247, 0.35)' }} title="Bài AI cần Quản lý hoặc Quản trị viên duyệt trước khi đăng">Chờ duyệt</span>;
+      case 'rejected':
+        return <span className="status-pill failed" title="Người duyệt đã từ chối bài này">Bị từ chối</span>;
       default:
         return <span className="status-pill pending">Chờ đăng</span>;
     }
@@ -655,7 +699,7 @@ export default function PostListPage() {
 
   return (
     <MainLayout
-      title="Lịch đăng bài"
+      title="Bài đăng"
       actions={
         <div style={{ display: 'flex', gap: 10 }}>
           <button className="button button-secondary" onClick={fetchPosts} type="button">
@@ -703,6 +747,8 @@ export default function PostListPage() {
               <option value="published">Đã đăng</option>
               <option value="failed">Thất bại</option>
               <option value="cancelled">Đã hủy</option>
+              <option value="pending_review">Chờ duyệt</option>
+              <option value="rejected">Bị từ chối</option>
             </select>
             <select className="field" style={{ width: 170 }} aria-label="Lọc kênh" value={pageIdFilter} onChange={(e) => { setPage(1); setPageIdFilter(e.target.value); }}>
               <option value="all">Tất cả kênh</option>
@@ -871,7 +917,12 @@ export default function PostListPage() {
                       {formatDateTime(post.scheduled_at, 'Đăng ngay')}
                     </span>
                   </td>
-                  <td>{renderStatusBadge(post)}</td>
+                  <td>
+                    {renderStatusBadge(post)}
+                    {post.review_note && ['pending_review', 'rejected', 'pending'].includes(post.status) && (
+                      <small className="muted" style={{ display: 'block', marginTop: 4, maxWidth: 220, whiteSpace: 'normal', fontSize: 11 }}>{post.review_note}</small>
+                    )}
+                  </td>
                   <td>
                     <div className="table-tools">
                       {/* NÚT XEM CHI TIẾT */}
@@ -913,8 +964,34 @@ export default function PostListPage() {
                         </button>
                       )}
 
+                      {/* (L37) DUYỆT / TỪ CHỐI BÀI CHỜ DUYỆT */}
+                      {post.status === 'pending_review' && canReview && (
+                        <>
+                          <button
+                            className="button button-primary"
+                            style={{ minHeight: 28, padding: '0 10px', fontSize: 11 }}
+                            onClick={() => handleReview(post.id, 'approve')}
+                            disabled={reviewingId === post.id}
+                            type="button"
+                            title="Duyệt bài để đăng"
+                          >
+                            <ShieldCheck size={12} /> Duyệt
+                          </button>
+                          <button
+                            className="button button-secondary"
+                            style={{ minHeight: 28, padding: '0 8px', fontSize: 11 }}
+                            onClick={() => handleReview(post.id, 'reject')}
+                            disabled={reviewingId === post.id}
+                            type="button"
+                            title="Từ chối bài"
+                          >
+                            <XCircle size={12} /> Từ chối
+                          </button>
+                        </>
+                      )}
+
                       {/* NÚT XÓA BÀI */}
-                      {['pending', 'scheduled', 'failed', 'cancelled'].includes(post.status) && (
+                      {['pending', 'scheduled', 'failed', 'cancelled', 'pending_review', 'rejected'].includes(post.status) && (
                         <button
                           className="button button-danger"
                           style={{ minHeight: 28, padding: '0 8px' }}

@@ -69,7 +69,6 @@ function LeadRow({ lead, pageId, templateId, user, onUpdate, onRemove, setNotice
 
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8, alignItems: 'center' }}>
         {lead.postUrl && <a className="button button-secondary" href={lead.postUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} /> Mở bài</a>}
-        {lead.profileUrl && <a className="button button-secondary" href={lead.profileUrl} target="_blank" rel="noopener noreferrer">Hồ sơ</a>}
         <button type="button" className="button button-secondary" onClick={useTemplate} disabled={busy === 'tpl'}>Sao chép mẫu</button>
         <button type="button" className="button button-secondary" onClick={() => makeDraft(null)} disabled={busy === 'ai'}>{busy === 'ai' ? 'Đang soạn...' : 'AI soạn'}</button>
         <button type="button" className="button button-secondary" onClick={() => onUpdate(lead.id, { assignedTo: user?.name || '' })}>Nhận xử lý</button>
@@ -205,7 +204,7 @@ function LeadsPanel({ pageId }) {
       <section className="panel" style={{ marginBottom: 18 }}>
         <div className="panel-heading"><h2>Nhập bài từ nhóm</h2></div>
         <div className="panel-body">
-          <p className="muted" style={{ marginTop: 0 }}>Nhập file Excel/CSV các bài đã thu thập từ nhóm (cột: Dấu thời gian, Groups, Contents, Link Posts, Link Profiles). Hệ thống tự phân loại Người mua / Người bán và bỏ qua bài trùng link. Team mở bài, bình luận bằng mẫu hoặc câu AI soạn rồi đánh dấu đã liên hệ. Tool không tự đăng bình luận vào nhóm.</p>
+          <p className="muted" style={{ marginTop: 0 }}>Nhập file Excel/CSV các bài đã thu thập từ nhóm (cột: Dấu thời gian, Groups, Contents, Link Posts; cột Link Profiles nếu có sẽ bị bỏ qua, không lưu link cá nhân). Hệ thống tự phân loại Người mua / Người bán và bỏ qua bài trùng link. Team mở bài, bình luận bằng mẫu hoặc câu AI soạn rồi đánh dấu đã liên hệ. Tool không tự đăng bình luận vào nhóm.</p>
           <input ref={fileInput} type="file" accept=".xlsx,.xls,.csv" onChange={importFile} disabled={importing} className="field" />
           {importing && <small className="muted">Đang nhập file...</small>}
         </div>

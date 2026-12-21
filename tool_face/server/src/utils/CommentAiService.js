@@ -226,8 +226,9 @@ function templateError(t) {
   return bad.length ? `Biến không hợp lệ: ${bad.join(', ')}. Biến dùng được: ${ALLOWED_VARS.map((v) => `{${v}}`).join(' ')}` : null;
 }
 
+// Thao tác quản trị mẫu ghi riêng loại 'admin' (không lẫn với "Đã trả lời bằng mẫu" trong nhật ký trả lời)
 async function logTemplateChange(pageId, who, action, name) {
-  await addLog(pageId, { kind: 'template', actorName: who, message: `${action} mẫu trả lời: ${name}`, status: 'done' }).catch(() => {});
+  await addLog(pageId, { kind: 'admin', actorName: who, message: `${action} mẫu trả lời: ${name}`, status: 'done' }).catch(() => {});
 }
 
 async function listTemplates(pageId) {
@@ -526,9 +527,19 @@ async function previewReply(pageId, comment, overrides = {}) {
     tone: overrides.tone === undefined ? saved.tone : String(overrides.tone).slice(0, 2000),
     shop: overrides.shop === undefined ? saved.shop : String(overrides.shop).slice(0, 3000),
     onlyTemplates: overrides.onlyTemplates === undefined ? saved.onlyTemplates : Boolean(overrides.onlyTemplates),
-    vars: overrides.vars === undefined ? saved.vars : cleanVars(overrides.vars)
+    vars: overrides.vars === undefined ? saved.vars : cleanVars(overrides.vars),
+    negativeAction: overrides.negativeAction === undefined ? saved.negativeAction : String(overrides.negativeAction)
   };
+  const negativeNote = settings.negativeAction === 'hide'
+    ? 'Bình luận tiêu cực / tục tĩu: tool sẽ ẩn bình luận này trên Facebook, không trả lời.'
+    : 'Bình luận tiêu cực / tục tĩu: tool sẽ bỏ qua để chủ Page tự xử lý.';
+  if (settings.negativeAction !== 'reply' && isProfane(comment)) {
+    return { reply: '', skipped: true, reason: negativeNote, sentiment: 'negative', template: null };
+  }
   const r = await generateReply(String(comment).slice(0, 1000), settings, await activeTemplates(pageId), 'bạn');
+  if (!r.skip && !r.template && r.sentiment === 'negative' && settings.negativeAction !== 'reply') {
+    return { reply: '', skipped: true, reason: negativeNote, sentiment: r.sentiment, template: null };
+  }
   return { reply: r.skip ? '' : r.reply, skipped: Boolean(r.skip), reason: r.reason || null, sentiment: r.sentiment, template: r.template };
 }
 
@@ -905,6 +916,53 @@ async function resolveCommenter(pageId, commentId, from, source) {
   return { fromId, name: 'bạn', nameSource: 'fallback' };
 }
 
+// ═══ BÌNH LUẬN TỤC TĨU / TIÊU CỰC ═══
+const PROFANITY_WORDS = [
+  'đm', 'đmm', 'dmm', 'đcm', 'dcm', 'địt', 'dit me', 'đụ', 'đéo', 'cặc', 'lồn', 'loz', 'vcl', 'vkl', 'vcc', 'clm', 'cmm',
+  'mẹ kiếp', 'me kiep', 'con mẹ mày', 'đĩ', 'óc chó', 'súc vật', 'chó chết', 'fuck', 'shit'
+];
+const PROFANITY_PATTERN = new RegExp(
+  `(?<![\\p{L}\\d])(?:${PROFANITY_WORDS.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')).join('|')})(?![\\p{L}\\d])`,
+  'iu'
+);
+const isProfane = (text) => PROFANITY_PATTERN.test(String(text || '').normalize('NFC'));
+
+// Áp dụng tùy chọn của Page cho bình luận tiêu cực: 'hide' = ẩn trên Facebook, còn lại = bỏ qua.
+// Trả về lý do ghi vào nhật ký (mã để giao diện dịch thành câu dễ hiểu).
+async function applyNegativeAction(pageId, commentId, action, kindLabel) {
+  if (action !== 'hide') return `${kindLabel}_skipped`;
+  try {
+    const token = await pageToken(pageId);
+    if (!token) throw new Error('Fanpage chưa có Page Access Token');
+    await graphPost(`${GRAPH}/${commentId}`, { is_hidden: true, access_token: token }, { timeout: 15000 });
+    return `${kindLabel}_hidden`;
+  } catch (error) {
+    console.warn(`[CommentAI] Không ẩn được bình luận ${commentId}:`, errorText(error));
+    return `${kindLabel}_hide_failed`;
+  }
+}
+
+// Facebook không trả trường from (thiếu quyền đọc nội dung người dùng): thử hỏi lại Graph một lần
+async function fetchCommentSender(pageId, commentId) {
+  try {
+    const token = await pageToken(pageId);
+    if (!token) return null;
+    const response = await graphGet(`${GRAPH}/${commentId}`, {
+      params: { fields: 'from{id,name}', access_token: token },
+      timeout: 15000
+    });
+    const from = response.data?.from;
+    return from?.id ? { id: String(from.id), name: String(from.name || '') } : null;
+  } catch {
+    return null;
+  }
+}
+
+// Biến mẫu chưa nhập -> tên dễ hiểu
+const VAR_LABELS = {
+  ten_page: 'Tên Page', sdt_shop: 'Số điện thoại shop', dia_chi_shop: 'Địa chỉ shop', website: 'Website', gio_mo_cua: 'Giờ mở cửa'
+};
+
 // v: { comment_id, post_id, message, from: { id, name }, parent: { id } }
 async function handleComment(pageId, v, source = 'poll') {
   const commentId = String(v.comment_id || v.id || '');
@@ -912,7 +970,7 @@ async function handleComment(pageId, v, source = 'poll') {
   if (!(await claimComment(pageId, commentId, source))) return;
 
   const message = String(v.message || '').trim();
-  const from = v.from || null;
+  let from = v.from?.id ? v.from : null;
   const base = {
     kind: 'comment',
     postId: v.post_id,
@@ -924,7 +982,25 @@ async function handleComment(pageId, v, source = 'poll') {
   let commenter = { fromId: from?.id ? String(from.id) : '', name: 'bạn', nameSource: 'fallback' };
   let logId = null;
   try {
-    if ((from?.id && String(from.id) === String(pageId)) || await isToolReply(commentId)) {
+    // Phản hồi do chính tool đăng: không ghi nhật ký (trước đây mỗi phản hồi tạo thêm một dòng "bình luận của Page")
+    if (await isToolReply(commentId)) {
+      await updateProcessedComment(pageId, commentId, 'skipped', 'tool_reply');
+      return;
+    }
+    if (!from) {
+      from = await fetchCommentSender(pageId, commentId);
+      if (from) {
+        base.actorId = from.id;
+        base.actorName = from.name || null;
+      }
+    }
+    // Không xác định được người gửi: có thể là bình luận của chính Page -> không trả lời để tránh trả lời nhầm / vòng lặp
+    if (!from) {
+      await addLog(pageId, { ...base, status: 'skipped', error: 'unknown_sender' });
+      await updateProcessedComment(pageId, commentId, 'skipped', 'unknown_sender');
+      return;
+    }
+    if (String(from.id) === String(pageId)) {
       await addLog(pageId, { ...base, status: 'skipped', error: 'page_comment' });
       await updateProcessedComment(pageId, commentId, 'skipped', 'page_comment');
       return;
@@ -947,6 +1023,14 @@ async function handleComment(pageId, v, source = 'poll') {
       return;
     }
 
+    // Bình luận tục tĩu: mặc định bỏ qua (chủ Page xem trong nhật ký / thông báo), không để mẫu "hỏi mua" tự trả lời
+    if (settings.negativeAction !== 'reply' && isProfane(message)) {
+      const reason = await applyNegativeAction(pageId, commentId, settings.negativeAction, 'profanity');
+      await addLog(pageId, { ...base, status: 'skipped', error: reason, sentiment: 'negative' });
+      await updateProcessedComment(pageId, commentId, 'skipped', reason, commenter.nameSource);
+      return;
+    }
+
     const templates = await activeTemplates(pageId);
     const template = selectMatchingTemplate(message, templates);
     let ai = null;
@@ -964,7 +1048,8 @@ async function handleComment(pageId, v, source = 'poll') {
       templateContent = fillTemplate(template.content, commenter.name, templateVars).trim();
       const missing = unresolvedVars(templateContent);
       if (missing.length) {
-        const reason = `Mẫu "${template.name}" dùng biến chưa nhập: ${missing.join(', ')}`;
+        const labels = missing.map((item) => VAR_LABELS[item.slice(1, -1).toLowerCase()] || item.slice(1, -1));
+        const reason = `Chưa trả lời: mẫu "${template.name}" cần thông tin chưa nhập (${labels.join(', ')}). Hãy nhập ở mục Cấu hình AI của Page.`;
         await addLog(pageId, { ...templateBase, status: 'skipped', error: reason, templateId: template.id, templateName: template.name });
         await updateProcessedComment(pageId, commentId, 'skipped', reason, commenter.nameSource);
         return;
@@ -1009,8 +1094,16 @@ async function handleComment(pageId, v, source = 'poll') {
     } else {
       ai = await generateReply(message, settings, [], commenter.name, postContent);
       if (ai.skip) {
-        await updateLog(logId, { ...meta, status: 'skipped', error: ai.reason });
+        await updateLog(logId, { ...meta, sentiment: ai.sentiment || null, status: 'skipped', error: ai.reason });
         await updateProcessedComment(pageId, commentId, 'skipped', ai.reason, commenter.nameSource);
+        return;
+      }
+      // Bình luận tiêu cực / phàn nàn: mặc định để chủ Page tự xử lý thay vì AI trả lời tự động
+      if (ai.sentiment === 'negative' && settings.negativeAction !== 'reply') {
+        const reason = await applyNegativeAction(pageId, commentId, settings.negativeAction, 'negative');
+        await tagCustomer(pageId, from.id, ai.sentiment);
+        await updateLog(logId, { ...meta, sentiment: 'negative', status: 'skipped', error: reason });
+        await updateProcessedComment(pageId, commentId, 'skipped', reason, commenter.nameSource);
         return;
       }
       reply = ai.reply;
@@ -1037,7 +1130,7 @@ async function handleComment(pageId, v, source = 'poll') {
       ...meta,
       status: 'done',
       reply,
-      error: from?.id ? null : 'Thiếu from, đã xử lý như khách'
+      error: null
     });
     await updateProcessedComment(pageId, commentId, 'done', null, commenter.nameSource);
     console.log(`[CommentAI] Đã trả lời bình luận ${commentId} (${commenter.nameSource}) (Page ${pageId})`);
@@ -1194,7 +1287,7 @@ function startPolling(intervalMs = POLL_INTERVAL_MS) {
 // ═══════════════════════ CHẨN ĐOÁN ═══════════════════════
 const WANT_SCOPES = ['pages_manage_posts', 'pages_read_engagement', 'pages_show_list', 'pages_manage_metadata', 'pages_manage_engagement'];
 
-async function buildDiagnostics(pageId, { full = false, host = '' } = {}) {
+async function buildDiagnostics(pageId, { full = false, host = '', isAdmin = false } = {}) {
   const L = [];
   const add = (s = '') => L.push(s);
   const section = (t) => { add(''); add(`== ${t} ==`); };
@@ -1210,20 +1303,32 @@ async function buildDiagnostics(pageId, { full = false, host = '' } = {}) {
   const token = await getStoredPageAccessToken(pageId).catch(() => null);
   const day = new Date(Date.now() - 24 * 3600 * 1000);
 
-  add('BÁO CÁO CHẨN ĐOÁN tool_face - AI Bình luận');
-  add(`Thời gian: ${new Date().toISOString()} (giờ máy chủ: ${new Date().toString()})`);
+  add('BÁO CÁO CHẨN ĐOÁN Tool Social - Trả lời bình luận');
+  add(`Thời gian: ${new Date().toISOString()} (giờ Việt Nam: ${new Date().toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })})`);
   add(`Chế độ: ${full ? 'đầy đủ (có gọi Facebook và AI)' : 'nhanh'}`);
 
   await step('Môi trường', async () => {
     section('Môi trường');
+    const { webhookVerifyTokenSource } = require('../middlewares/auth');
+    const verifySource = webhookVerifyTokenSource();
+    const verifyText = verifySource === 'auto'
+      ? 'tự sinh (xem ở Cài đặt → Meta App chung)'
+      : verifySource ? `đặt bằng ${verifySource}` : 'CHƯA CÓ (thiếu SESSION_SECRET)';
+    const ai = await getAiConfig();
+    const pollText = process.env.POLL_COMMENTS === 'off' ? 'TẮT' : `bật (${Math.round(POLL_INTERVAL_MS / 1000)} giây/lần)`;
+    // Cấu hình hạ tầng (phiên bản, App ID, nhà cung cấp AI, tên miền) chỉ hiện cho Quản trị viên
+    if (!isAdmin) {
+      add(`AI: ${ai.apiKey ? 'đã cấu hình' : 'CHƯA cấu hình (báo Quản trị viên)'}  Quét bình luận định kỳ: ${pollText}`);
+      add('(Thông tin cấu hình máy chủ chỉ hiện với Quản trị viên.)');
+      return;
+    }
     const useSqlite = process.env.USE_SQLITE === 'true' || process.env.DB_TYPE === 'sqlite';
     add(`Node ${process.version}, chạy được ${Math.round(process.uptime() / 60)} phút, database: ${useSqlite ? 'SQLite' : 'SQL Server'}`);
     add(`CLIENT_ORIGIN=${process.env.CLIENT_ORIGIN || '(chưa đặt)'}  Địa chỉ máy chủ đang được gọi: ${host || '(không rõ)'}`);
     const app = await metaApp(pageId);
-    add(`Meta App ID=${app.appId || '(chưa đặt)'}  App Secret:${app.appSecret ? 'đã đặt' : 'CHƯA ĐẶT'}  FB_VERIFY_TOKEN:${process.env.FB_VERIFY_TOKEN ? 'đã đặt' : 'CHƯA ĐẶT (cần để Facebook xác thực webhook)'}`);
-    const ai = await getAiConfig();
+    add(`Meta App ID=${app.appId || '(chưa đặt)'}  App Secret:${app.appSecret ? 'đã đặt' : 'CHƯA ĐẶT'}  Verify token webhook: ${verifyText}`);
     add(`AI: key ${ai.apiKey ? 'đã đặt' : 'CHƯA ĐẶT (vào Cài đặt)'}, model=${ai.model}, endpoint=${(() => { try { return new URL(ai.baseUrl).host; } catch { return ai.baseUrl; } })()}`);
-    add(`Quét bình luận định kỳ: ${process.env.POLL_COMMENTS === 'off' ? 'TẮT' : `bật (${Math.round(POLL_INTERVAL_MS / 1000)} giây/lần, làm đường chính)`}  Giãn cách trả lời: ${process.env.REPLY_MIN_GAP_MS || 6000} ms`);
+    add(`Quét bình luận định kỳ: ${pollText}  Giãn cách trả lời: ${process.env.REPLY_MIN_GAP_MS || 6000} ms`);
   });
 
   await step('Fanpage', async () => {
@@ -1279,7 +1384,9 @@ async function buildDiagnostics(pageId, { full = false, host = '' } = {}) {
       return `${row.name_source}=${total} (${Math.round(total * 100 / namedTotal)}%)`;
     }).join(', ') : '(chưa có dữ liệu)'}`);
     add(`Tổng bình luận đã ghi: ${await count('dbo.CommentAiLogs', commentKinds, [PAGE(pageId)])}`);
-    add(`Bình luận thiếu from nhưng vẫn được trả lời: ${await count('dbo.CommentAiLogs', `${commentKinds} AND status='done' AND actor_id IS NULL`, [PAGE(pageId)])}`);
+    add(`Bình luận không rõ người gửi (đã bỏ qua, không trả lời): ${await count('dbo.CommentAiLogs', `${commentKinds} AND status='skipped' AND error='unknown_sender'`, [PAGE(pageId)])}`);
+    add(`Bình luận không rõ người gửi nhưng đã trả lời (bản cũ, trước khi sửa): ${await count('dbo.CommentAiLogs', `${commentKinds} AND status='done' AND actor_id IS NULL`, [PAGE(pageId)])}`);
+    add(`Bình luận tiêu cực / tục tĩu không tự trả lời: ${await count('dbo.CommentAiLogs', `${commentKinds} AND status='skipped' AND (error LIKE 'negative_%' OR error LIKE 'profanity_%')`, [PAGE(pageId)])}`);
     const last = (await exec(`SELECT TOP 1 created_at, status FROM dbo.CommentAiLogs WHERE ${commentKinds} ORDER BY id DESC`, [PAGE(pageId)])).recordset[0];
     add(`Bình luận gần nhất: ${last ? `${last.created_at} (${last.status})` : '(chưa có - nếu vừa có người bình luận thì bình luận chưa vào tool)'}`);
     const bad = (await exec(`SELECT TOP 15 id, created_at, kind, status, message, error FROM dbo.CommentAiLogs WHERE ${commentKinds} AND status IN ('failed','skipped') ORDER BY id DESC`, [PAGE(pageId)])).recordset;
@@ -1297,6 +1404,7 @@ async function buildDiagnostics(pageId, { full = false, host = '' } = {}) {
     const broken = tpls.filter((t) => unresolvedVars(fillTemplate(t.content, 'x', settings.vars)).length).map((t) => t.name);
     add(`Mẫu dùng biến chưa nhập (sẽ bị bỏ qua khi trả lời): ${broken.length ? broken.join('; ') : '(không)'}`);
     add(`Chế độ chỉ trả lời theo mẫu: ${settings.onlyTemplates ? 'BẬT' : 'tắt'}`);
+    add(`Bình luận tiêu cực / tục tĩu: ${{ skip: 'Bỏ qua (chủ Page tự xử lý)', hide: 'Ẩn trên Facebook', reply: 'Vẫn trả lời' }[settings.negativeAction] || 'Bỏ qua'}`);
   });
 
   await step('Dữ liệu', async () => {
@@ -1333,7 +1441,7 @@ async function buildDiagnostics(pageId, { full = false, host = '' } = {}) {
         else {
           const cm = (await graphGet(`${GRAPH}/${posts[0].id}/comments`, { params: { fields: 'id,message,created_time,from{id,name},parent,can_comment', filter: 'stream', limit: 10, access_token: token }, timeout: 15000 })).data.data || [];
           const withFrom = cm.filter((c) => c.from).length;
-          add(`Bình luận trên bài mới nhất: ${cm.length} bình luận, ${withFrom} có from; thiếu from vẫn được xử lý như khách`);
+          add(`Bình luận trên bài mới nhất: ${cm.length} bình luận, ${withFrom} xác định được người gửi; bình luận không rõ người gửi sẽ được bỏ qua (cần kết nối lại Facebook với Quyền đầy đủ nếu số này thấp)`);
         }
       } catch (e) { add(`Đọc bình luận: lỗi - ${errorText(e)}`); }
     });

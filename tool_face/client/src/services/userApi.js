@@ -41,6 +41,16 @@ export const userApi = {
   changePassword: async (payload) => {
     const response = await api.post('/profile/password', payload);
     return response.data;
+  },
+  // Xuất toàn bộ dữ liệu của tài khoản (JSON, không gồm token / cookie)
+  exportMyData: async () => {
+    const response = await api.get('/profile/export');
+    return response.data;
+  },
+  // Xóa vĩnh viễn tài khoản của chính mình (cần nhập lại mật khẩu)
+  deleteMyAccount: async (password) => {
+    const response = await api.delete('/profile', { data: { password } });
+    return response.data;
   }
 };
 

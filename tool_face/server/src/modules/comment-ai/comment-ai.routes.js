@@ -7,8 +7,8 @@
 const crypto = require('crypto');
 const express = require('express');
 const multer = require('multer');
-const { requireAuth } = require('../../middlewares/auth');
-const { getConnectedPages } = require('../../utils/FacebookPageConnections');
+const { requireAuth, handleWebhookVerification } = require('../../middlewares/auth');
+const { getConnectedPages, pageAllows } = require('../../utils/FacebookPageConnections');
 const { getSettings } = require('../../utils/SettingsService');
 const core = require('../../utils/CommentAiCore');
 const service = require('../../utils/CommentAiService');
@@ -47,7 +47,12 @@ async function pageGuard(req, res, next) {
     if (req.user.role === 'admin') {
       allowed = (await exec('SELECT TOP 1 page_id FROM dbo.FacebookPages WHERE page_id=@pageId', [PAGE(pageId)])).recordset.length > 0;
     } else {
-      allowed = (await getConnectedPages(req.user.sub)).some((p) => String(p.id) === pageId);
+      const page = (await getConnectedPages(req.user.sub)).find((p) => String(p.id) === pageId);
+      if (page && !pageAllows(page, 'moderate')) {
+        // Page dùng chung với tài khoản khác: nick Facebook của người này không có quyền kiểm duyệt bình luận
+        return res.status(403).json({ success: false, code: 'no_page_permission', message: 'Nick Facebook bạn dùng để kết nối Fanpage này không có quyền kiểm duyệt bình luận (Moderate) trên Page, nên không xem / đổi được phần trả lời bình luận.' });
+      }
+      allowed = Boolean(page);
     }
     if (!allowed) return res.status(403).json({ success: false, message: 'Bạn không có quyền với Fanpage này.' });
     req.pageId = pageId;
@@ -98,6 +103,7 @@ router.put('/settings', handle('Settings Save', async (req, res) => {
     tone: b.tone,
     shop: b.shop,
     vars: b.vars,
+    negativeAction: b.negativeAction,
     facebookSources
   }, actor(req).name);
   let webhookNote = null;
@@ -328,20 +334,14 @@ router.post('/logs/delete-bulk', handle('Logs Bulk Delete', async (req, res) => 
 }));
 
 router.get('/diagnostics', handle('Diagnostics', async (req, res) => {
-  const report = await service.buildDiagnostics(req.pageId, { full: req.query.full === '1', host: req.get('host') });
+  const report = await service.buildDiagnostics(req.pageId, { full: req.query.full === '1', host: req.get('host'), isAdmin: req.user.role === 'admin' });
   res.json({ success: true, report });
 }));
 
 // ═══ WEBHOOK FACEBOOK (công khai, không cần đăng nhập) ═══
 const webhookRouter = express.Router();
 
-webhookRouter.get('/', (req, res) => {
-  const expected = process.env.FB_VERIFY_TOKEN || process.env.MESSENGER_VERIFY_TOKEN;
-  if (expected && req.query['hub.mode'] === 'subscribe' && req.query['hub.verify_token'] === expected) {
-    return res.status(200).send(req.query['hub.challenge']);
-  }
-  return res.sendStatus(403);
-});
+webhookRouter.get('/', handleWebhookVerification);
 
 function signatureValid(req) {
   const secret = process.env.FACEBOOK_APP_SECRET;

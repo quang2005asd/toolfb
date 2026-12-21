@@ -67,11 +67,11 @@ const promptTemplates = [
     ]
   },
   {
-    category: 'Seeding & Tương tác',
+    category: 'Tương tác & Bình luận',
     icon: MessageCircle,
     color: '#a855f7',
     items: [
-      { label: 'Sinh bình luận seeding', prompt: 'Viết 5 bình luận seeding tự nhiên, đa dạng giọng văn (nam/nữ, trẻ/trung niên) cho bài đăng có nội dung: [Nội dung bài]. Bình luận phải thật tự nhiên như người dùng thật.' },
+      { label: 'Bình luận bổ sung của Page', prompt: 'Viết 3 bình luận do chính Fanpage đăng dưới bài viết có nội dung: [Nội dung bài]. Mỗi bình luận bổ sung một thông tin hữu ích (cách đặt hàng, giải đáp thường gặp, lưu ý). Không đóng vai khách hàng.' },
       { label: 'Câu hỏi tương tác', prompt: 'Gợi ý 5 câu hỏi tương tác cuối bài đăng Facebook để tăng comment. Chủ đề bài viết: [Chủ đề]. Câu hỏi dễ trả lời, gợi mở, khiến người đọc muốn bình luận.' },
       { label: 'Kịch bản trả lời comment', prompt: 'Viết 5 mẫu trả lời comment khách hàng trên Fanpage một cách chuyên nghiệp, thân thiện. Bao gồm: cảm ơn, giải đáp thắc mắc, xử lý phàn nàn.' }
     ]
@@ -244,7 +244,13 @@ export default function AIStudioPage() {
     try {
       const result = await aiApi.chat(message, history, currentConversationId);
       const cleanReply = stripAsterisks(result.reply);
-      setMessages((current) => [...current, { role: 'assistant', text: cleanReply }]);
+      // (L35) Máy chủ đã thay SĐT / website / mã giảm giá AI tự đặt ra bằng chỗ trống và trả về cảnh báo cần kiểm tra
+      setMessages((current) => [...current, {
+        role: 'assistant',
+        text: cleanReply,
+        warnings: Array.isArray(result.warnings) ? result.warnings : [],
+        replaced: Array.isArray(result.replaced) ? result.replaced : []
+      }]);
 
       if (result.conversation_id) {
         setCurrentConversationId(result.conversation_id);
@@ -384,7 +390,7 @@ export default function AIStudioPage() {
 
   const quickChips = [
     'Viết bài giới thiệu sản phẩm mới',
-    'Tạo 5 bình luận seeding tự nhiên',
+    'Viết bình luận bổ sung thông tin cho bài đăng',
     'Lên kế hoạch nội dung tuần này',
     'Viết caption ảnh sản phẩm hấp dẫn'
   ];
@@ -569,7 +575,7 @@ export default function AIStudioPage() {
                   Trợ lý AI sáng tạo <span>nội dung</span>
                 </h2>
                 <p>
-                  Viết bài đăng, sinh bình luận seeding, lên kế hoạch nội dung — tất cả chỉ với 1 câu lệnh.
+                  Viết bài đăng, gợi ý bình luận bổ sung của Page, lên kế hoạch nội dung. Bạn luôn xem và sửa trước khi đăng.
                 </p>
                 <div className="ai-quick-chips">
                   {quickChips.map((text) => (
@@ -600,6 +606,19 @@ export default function AIStudioPage() {
                     >
                       {msg.role === 'assistant' ? stripAsterisks(msg.text) : msg.text}
                     </div>
+
+                    {msg.role === 'assistant' && (msg.warnings?.length > 0 || msg.replaced?.length > 0) && (
+                      <div role="note" style={{ marginTop: 8, padding: '10px 12px', borderRadius: 10, fontSize: 12.5, lineHeight: 1.55, background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.35)', color: 'var(--ink)' }}>
+                        <strong style={{ display: 'block', marginBottom: 4 }}>⚠️ Kiểm tra trước khi đăng</strong>
+                        {msg.replaced?.length > 0 && (
+                          <div>Đã thay thông tin AI tự đặt ra bằng chỗ trống trong ngoặc vuông [ ... ] — hãy điền thông tin thật của bạn.</div>
+                        )}
+                        {msg.warnings?.map((warning) => (
+                          <div key={warning.key}>• Có thể {warning.label}: &quot;{warning.sample}&quot;</div>
+                        ))}
+                        <div className="muted" style={{ marginTop: 4 }}>Chỉ đăng thông tin đúng sự thật; quảng cáo sai có thể vi phạm chính sách của Meta và quy định quảng cáo.</div>
+                      </div>
+                    )}
 
                     {/* AI Generated / Watermarked Media Card in Chat */}
                     {msg.media && (

@@ -187,7 +187,7 @@ export default function KbFactsPage() {
   }
 
   return (
-    <MainLayout title="Knowledge Base (Facts Khách Hàng) | Tool Face">
+    <MainLayout title="Kho thông tin khách hàng">
       <div className="max-w-7xl mx-auto px-4 py-8">
         {/* Header */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">

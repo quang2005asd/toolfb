@@ -1,20 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import Head from 'next/head';
 import Image from 'next/image';
 import { useRouter } from 'next/router';
 import useAuth from '../../hooks/useAuth';
 import { useTheme } from '../../context/ThemeContext';
 import RoleBadge from '../RoleBadge';
 import LanguageToggle from '../LanguageToggle';
+import { HelpMenu, NotificationsMenu } from './TopbarMenus';
 import useMessengerUnread from '../../hooks/useMessengerUnread';
 import { PERMISSIONS, hasPermission } from '../../utils/permissions';
 import {
   BarChart3,
-  Bell,
   Bot,
   CalendarDays,
   ChevronDown,
-  CircleHelp,
   FileSpreadsheet,
   Home,
   LayoutDashboard,
@@ -123,13 +123,16 @@ export default function MainLayout({ children, title = 'Không gian làm việc'
   const { theme, toggleTheme } = useTheme();
   const messengerUnread = useMessengerUnread(Boolean(user));
   const badges = { messenger: messengerUnread };
+  // (L17) Tiêu đề tab trình duyệt cho từng trang, vd. "Viết bài · Tool Social"
+  const pageTitle = <Head><title>{`${title} · Tool Social`}</title></Head>;
 
   if (loading) {
     return (
       <div className="workspace">
+        {pageTitle}
         <aside className="sidebar" aria-label="Điều hướng chính">
           <Link href="/" className="brand-mark" aria-label="Về bảng tin">
-            <Image src="/brand-logo.png" alt="Logo" width={43} height={43} priority />
+            <Image src="/logo.svg" alt="Tool Social" width={43} height={43} priority />
           </Link>
           <nav className="sidebar-nav">
             {navigation.filter((item) => !item.permission).map(({ label, icon: Icon }) => (
@@ -168,9 +171,10 @@ export default function MainLayout({ children, title = 'Không gian làm việc'
 
   return (
     <div className="workspace">
+      {pageTitle}
       <aside className="sidebar" aria-label="Điều hướng chính">
         <Link href="/" className="brand-mark" aria-label="Về bảng tin">
-          <Image src="/brand-logo.png" alt="Logo" width={43} height={43} priority />
+          <Image src="/logo.svg" alt="Tool Social" width={43} height={43} priority />
         </Link>
         <nav className="sidebar-nav">
           {visibleNavigation.map(({ label, href, icon: Icon, badge, match = [] }) => {
@@ -237,20 +241,20 @@ export default function MainLayout({ children, title = 'Không gian làm việc'
             className="theme-toggle-btn"
             type="button"
             onClick={toggleTheme}
-            title={theme === 'light' ? 'Chuyển sang Dark Mode Huyền Bí' : 'Chuyển sang Tone Trắng Sang Trọng'}
+            title={theme === 'light' ? 'Chuyển sang giao diện tối' : 'Chuyển sang giao diện sáng'}
             aria-label="Đổi giao diện Sáng / Tối"
           >
             {theme === 'light' ? <Moon size={17} style={{ color: '#475569' }} /> : <Sun size={17} style={{ color: '#fbbf24' }} />}
-            <span className="theme-toggle-text">{theme === 'light' ? 'Giao diện Tối' : 'Tone Trắng'}</span>
+            <span className="theme-toggle-text">{theme === 'light' ? 'Giao diện tối' : 'Giao diện sáng'}</span>
           </button>
-          <button className="icon-button" type="button" aria-label="Trợ giúp"><CircleHelp size={19} /></button>
-          <button className="icon-button" type="button" aria-label="Thông báo"><Bell size={19} /></button>
+          <HelpMenu />
+          <NotificationsMenu />
           <AccountMenu user={user} onLogout={logout} />
         </header>
         <main className="page-area">
           <div className="page-topline">
             <div>
-              <span className="eyebrow">AUTO POST FANPAGE</span>
+              <span className="eyebrow">TOOL SOCIAL</span>
               <h1>{title}</h1>
             </div>
             {allowed && actions && <div className="page-actions">{actions}</div>}

@@ -39,6 +39,7 @@ import MainLayout from '../../components/layout/MainLayout';
 import WriteNav from '../../components/write/WriteNav';
 import postApi from '../../services/postApi';
 import channelApi from '../../services/channelApi';
+import { prepareImageForUpload } from '../../utils/imageCompress';
 import aiApi from '../../services/aiApi';
 import channelGroupApi from '../../services/channelGroupApi';
 import PlatformIcon from '../../components/PlatformIcon';
@@ -330,12 +331,13 @@ function FacebookMockupPreview({
           <span style={{ fontSize: 15 }}>👍</span>
           <span style={{ fontSize: 15, marginLeft: -5 }}>❤️</span>
           <span style={{ fontSize: 15, marginLeft: -5 }}>😮</span>
-          <span style={{ marginLeft: 4, fontWeight: 500 }}>1.4K</span>
+          <span style={{ marginLeft: 4, fontWeight: 500 }}>0</span>
         </div>
+        {/* (L24) Bản xem trước không hiện số tương tác giả */}
         <div style={{ display: 'flex', gap: 10 }}>
-          <span>48 bình luận</span>
+          <span>0 bình luận</span>
           <span>·</span>
-          <span>12 lượt chia sẻ</span>
+          <span>0 lượt chia sẻ</span>
         </div>
       </div>
 
@@ -1039,19 +1041,19 @@ export default function ComposePage() {
     }
     setAiSeedingLoading(true);
     try {
-      showToast('info', '🤖 AI đang phân tích bài viết để gợi ý 3 bình luận mồi tương tác...');
+      showToast('info', '🤖 AI đang gợi ý bình luận bổ sung thông tin cho bài viết...');
       const res = await aiApi.generateSeedingComments({
         postContent: content.trim(),
         count: 3
       });
       if (res.success && Array.isArray(res.comments) && res.comments.length > 0) {
         setComments(res.comments);
-        showToast('success', `✨ AI đã tạo xong ${res.comments.length} comment seeding! Bạn có thể chỉnh sửa nội dung hoặc phút trễ.`);
+        showToast('success', `✨ AI đã gợi ý ${res.comments.length} bình luận bổ sung! Hãy kiểm tra, điền chỗ trống [ ... ] và sửa nếu cần.`);
       } else {
-        showToast('error', 'AI không sinh được comment seeding. Vui lòng thử lại.');
+        showToast('error', 'AI chưa gợi ý được bình luận. Vui lòng thử lại.');
       }
     } catch (err) {
-      const msg = err.response?.data?.message || err.message || 'Lỗi khi gọi AI seeding.';
+      const msg = err.response?.data?.message || err.message || 'Lỗi khi gọi AI gợi ý bình luận.';
       showToast('error', msg);
     } finally {
       setAiSeedingLoading(false);
@@ -1060,28 +1062,28 @@ export default function ComposePage() {
 
   const addQuickTemplate = (templateType) => {
     if (comments.length >= 5) {
-      showToast('error', 'Tối đa 5 comment seeding cho mỗi bài đăng.');
+      showToast('error', 'Tối đa 5 bình luận bổ sung cho mỗi bài đăng.');
       return;
     }
     let newComment = { content: '', delayMinutes: 0 };
     if (templateType === 'hotline') {
       newComment = {
-        content: 'Anh/chị cần tư vấn nhanh hoặc nhận báo giá ưu đãi độc quyền vui lòng inbox Fanpage hoặc liên hệ Hotline/Zalo: 09xx.xxx.xxx nhé ạ! 📞✨',
+        content: 'Anh/chị cần tư vấn hoặc báo giá vui lòng nhắn tin cho Page hoặc gọi Hotline/Zalo: [SĐT shop] nhé ạ! 📞',
         delayMinutes: 0
       };
     } else if (templateType === 'inbox') {
       newComment = {
-        content: 'Mọi người để lại dấu chấm (.) hoặc bình luận bên dưới để Ad gửi thông tin chi tiết qua tin nhắn ngay nha! 🎁💬',
+        content: 'Bạn cần thông tin chi tiết, cứ bình luận câu hỏi hoặc nhắn tin cho Page, shop sẽ trả lời sớm nhất nhé! 💬',
         delayMinutes: 2
       };
     } else if (templateType === 'feedback') {
       newComment = {
-        content: 'Chương trình ưu đãi còn áp dụng trong hôm nay không shop ơi? -> Dạ ưu đãi vẫn còn áp dụng đến hết tuần này nhé bạn ơi! Nhanh tay inbox ad giữ suất nhé ạ 🥰',
+        content: 'Giải đáp nhanh: [câu hỏi khách hay hỏi] → [câu trả lời]. Cần hỗ trợ thêm, bạn nhắn tin cho Page nhé!',
         delayMinutes: 5
       };
     }
     setComments((prev) => [...prev, newComment]);
-    showToast('success', 'Đã thêm mẫu comment seeding! Bạn có thể sửa lại nội dung.');
+    showToast('success', 'Đã thêm mẫu bình luận! Hãy điền chỗ trống [ ... ] trước khi đăng.');
   };
 
   const createScheduledPost = async () => {
@@ -1245,9 +1247,11 @@ export default function ComposePage() {
 
     // Story mode
     if (postType === 'story') {
-      const file = files[0];
-      if (file.type.startsWith('image/') && file.size > 1024 * 1024) {
-        showToast('error', `Ảnh Story vượt quá dung lượng tối đa 1MB (${(file.size / (1024 * 1024)).toFixed(2)}MB).`);
+      let file = files[0];
+      try {
+        file = await prepareImageForUpload(file);
+      } catch (err) {
+        showToast('error', err.message);
         event.target.value = '';
         return;
       }
@@ -1281,10 +1285,10 @@ export default function ComposePage() {
     // Upload các ảnh vào Album
     const validImages = [];
     for (const f of files) {
-      if (f.size > 1024 * 1024) {
-        showToast('error', `Ảnh "${f.name}" vượt quá 1MB (${(f.size / (1024 * 1024)).toFixed(2)}MB). Bỏ qua ảnh này.`);
-      } else {
-        validImages.push(f);
+      try {
+        validImages.push(await prepareImageForUpload(f));
+      } catch (err) {
+        showToast('error', `${err.message} Bỏ qua ảnh này.`);
       }
     }
     if (validImages.length === 0) {
@@ -1402,7 +1406,7 @@ export default function ComposePage() {
                   >
                     <PlatformIcon platform="tiktok" size={20} />
                     <span style={{ fontSize: 13, fontWeight: 700 }}>TikTok</span>
-                    <span style={{ fontSize: 11, opacity: 0.75, fontWeight: 400 }}>Cookie / Puppeteer</span>
+                    <span style={{ fontSize: 11, opacity: 0.75, fontWeight: 400 }}>Thử nghiệm</span>
                   </button>
                 </div>
               </div>
@@ -1411,7 +1415,7 @@ export default function ComposePage() {
                 <div style={{ marginBottom: 20, fontSize: 12.5, color: '#FE2C55', background: 'rgba(254, 44, 85, 0.08)', padding: '12px 14px', borderRadius: 10, border: '1px solid rgba(254, 44, 85, 0.25)', display: 'flex', alignItems: 'center', gap: 10 }}>
                   <Film size={20} style={{ flexShrink: 0, color: '#FE2C55' }} />
                   <div>
-                    <strong>Chế độ đăng TikTok (Cách 2 - Puppeteer):</strong> Hệ thống tự động mở trình duyệt ngầm, dán Cookie và upload video. Vui lòng đính kèm tệp Video (MP4/WebM).
+                    <strong>Đăng TikTok (thử nghiệm):</strong> không dùng API chính thức của TikTok — máy chủ dùng phiên đăng nhập bạn đã lưu để tải video lên, TikTok có thể yêu cầu đăng nhập lại hoặc hạn chế tài khoản. Vui lòng đính kèm tệp video (MP4/WebM).
                   </div>
                 </div>
               ) : (
@@ -1465,13 +1469,13 @@ export default function ComposePage() {
                     <div style={{ marginTop: 10, fontSize: 12.5, color: '#10b981', background: 'rgba(16, 185, 129, 0.08)', padding: '10px 14px', borderRadius: 10, border: '1px solid rgba(16, 185, 129, 0.25)', display: 'flex', alignItems: 'center', gap: 10 }}>
                       <Clock size={18} style={{ flexShrink: 0, color: '#10b981' }} />
                       <div>
-                        <strong>Chuẩn Facebook Story:</strong> Tin sẽ nổi bật ở thanh đầu trang trong 24 giờ. Hỗ trợ ảnh 9:16 (dung lượng &lt; 1MB) hoặc video ngắn &lt; 100MB.
+                        <strong>Chuẩn Facebook Story:</strong> Tin sẽ nổi bật ở thanh đầu trang trong 24 giờ. Hỗ trợ ảnh 9:16 (ảnh lớn được tự nén) hoặc video ngắn &lt; 100MB.
                       </div>
                     </div>
                   )}
                   {postType === 'feed' && (
                     <div style={{ marginTop: 10, fontSize: 12, color: 'var(--muted)', background: 'rgba(255, 255, 255, 0.03)', padding: '8px 12px', borderRadius: 8, border: '1px solid rgba(255, 255, 255, 0.06)' }}>
-                      💡 <strong>Bài viết thường:</strong> Hiển thị trên Newsfeed và Dòng thời gian của Fanpage. Có thể đăng chỉ văn bản, hoặc đính kèm ảnh (&lt;1MB) / video (&lt;100MB).
+                      💡 <strong>Bài viết thường:</strong> Hiển thị trên Newsfeed và Dòng thời gian của Fanpage. Có thể đăng chỉ văn bản, hoặc đính kèm ảnh (ảnh lớn được tự nén) / video (&lt;100MB).
                     </div>
                   )}
                 </div>
@@ -1483,7 +1487,7 @@ export default function ComposePage() {
                   {/* HERO VIDEO UPLOAD CARD CHO REELS */}
                   <div>
                     <label className="field-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span>2. Tải lên Video Reels 9:16 * (Bắt buộc)</span>
+                      <span>3. Tải lên Video Reels 9:16 * (Bắt buộc)</span>
                       <span className="muted" style={{ fontSize: 11 }}>Dung lượng &lt; 100MB · Tỷ lệ 9:16</span>
                     </label>
 
@@ -1528,7 +1532,7 @@ export default function ComposePage() {
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                       <label className="field-label" htmlFor="post-content" style={{ margin: 0 }}>
-                        3. Mô tả Reels (Caption ngắn gọn & Hashtag) *
+                        4. Mô tả Reels (Caption ngắn gọn & Hashtag) *
                       </label>
                       <div className="compose-toolbar" style={{ margin: 0, padding: 0, background: 'none' }}>
                         <button
@@ -1597,8 +1601,8 @@ export default function ComposePage() {
                   {/* MEDIA UPLOAD CHO STORY */}
                   <div>
                     <label className="field-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span>2. Tải lên Ảnh hoặc Video Story 9:16 *</span>
-                      <span className="muted" style={{ fontSize: 11 }}>Ảnh &lt; 1MB · Video &lt; 100MB</span>
+                      <span>3. Tải lên Ảnh hoặc Video Story 9:16 *</span>
+                      <span className="muted" style={{ fontSize: 11 }}>Ảnh tới 25MB (tự nén) · Video &lt; 100MB</span>
                     </label>
 
                     {!uploadedMedia && !mediaPreviewUrl ? (
@@ -1610,7 +1614,7 @@ export default function ComposePage() {
                           {uploadingMedia ? 'Đang tải lên máy chủ…' : 'Bấm để chọn Ảnh hoặc Video Story 24h'}
                         </div>
                         <div className="muted" style={{ fontSize: 12 }}>
-                          Tỷ lệ khuyến nghị 9:16 (1080x1920) · Ảnh &lt; 1MB · Video &lt; 100MB
+                          Tỷ lệ khuyến nghị 9:16 (1080x1920) · Ảnh tới 25MB (tự nén) · Video &lt; 100MB
                         </div>
                         <input type="file" accept="image/*,video/*" hidden onChange={handleMediaChange} disabled={uploadingMedia} />
                       </label>
@@ -1641,7 +1645,7 @@ export default function ComposePage() {
                   {/* NỘI DUNG / GHI CHÚ TRÊN STORY */}
                   <div>
                     <label className="field-label" htmlFor="post-content">
-                      3. Nội dung văn bản hoặc ghi chú Story (tùy chọn)
+                      4. Nội dung văn bản hoặc ghi chú Story (tùy chọn)
                     </label>
                     <textarea
                       id="post-content"
@@ -1661,7 +1665,7 @@ export default function ComposePage() {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                   {/* TIÊU ĐỀ BÀI VIẾT */}
                   <div>
-                    <label className="field-label" htmlFor="post-title">2. Tiêu đề bài viết (quản lý nội bộ)</label>
+                    <label className="field-label" htmlFor="post-title">{targetPlatform === 'tiktok' ? '2. Tiêu đề bài viết (quản lý nội bộ)' : '3. Tiêu đề bài viết (quản lý nội bộ)'}</label>
                     <input
                       id="post-title"
                       className="field"
@@ -1675,7 +1679,7 @@ export default function ComposePage() {
                   <div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                       <label className="field-label" htmlFor="post-content" style={{ margin: 0 }}>
-                        {targetPlatform === 'tiktok' ? '3. Mô tả / Caption TikTok *' : '3. Nội dung bài đăng Facebook *'}
+                        {targetPlatform === 'tiktok' ? '3. Mô tả / Caption TikTok *' : '4. Nội dung bài đăng Facebook *'}
                       </label>
                       <div className="compose-toolbar" style={{ margin: 0, padding: 0, background: 'none' }}>
                         <button
@@ -1745,8 +1749,8 @@ export default function ComposePage() {
                   {/* ĐÍNH KÈM ẢNH HOẶC VIDEO */}
                   <div>
                     <label className="field-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span>{targetPlatform === 'tiktok' ? '4. Đính kèm Video TikTok (bắt buộc)' : '4. Đính kèm Ảnh hoặc Video (tùy chọn)'}</span>
-                      <span className="muted" style={{ fontSize: 11 }}>{targetPlatform === 'tiktok' ? 'Chỉ nhận Video MP4/WebM · Tối đa 100MB' : 'Ảnh < 1MB · Video < 100MB'}</span>
+                      <span>{targetPlatform === 'tiktok' ? '4. Đính kèm Video TikTok (bắt buộc)' : '5. Đính kèm Ảnh hoặc Video (tùy chọn)'}</span>
+                      <span className="muted" style={{ fontSize: 11 }}>{targetPlatform === 'tiktok' ? 'Chỉ nhận Video MP4/WebM · Tối đa 100MB' : 'Ảnh tới 25MB (tự nén) · Video < 100MB'}</span>
                     </label>
 
                     {mediaList.length > 0 && targetPlatform !== 'tiktok' ? (
@@ -1903,7 +1907,7 @@ export default function ComposePage() {
                 </div>
                 <div style={{ textAlign: 'center', marginTop: 12 }}>
                   <span className="muted" style={{ fontSize: 11 }}>
-                    ⚡ Mockup phản hồi trực tiếp theo thời gian thực (0ms độ trễ)
+                    Bản xem trước gần đúng — hiển thị thật trên Facebook có thể khác một chút
                   </span>
                 </div>
               </div>
@@ -2200,7 +2204,7 @@ export default function ComposePage() {
           {/* Cột lịch đăng & comment seeding */}
           <section className="panel compose-panel">
             <div className="panel-heading">
-              <h2>Thời gian & Comment Seeding</h2>
+              <h2>Thời gian & Bình luận bổ sung</h2>
             </div>
             <div className="panel-body">
               <div style={{ marginBottom: 16 }}>
@@ -2234,7 +2238,7 @@ export default function ComposePage() {
                     </div>
                     <div style={{ fontSize: 11, marginTop: 4, opacity: 0.85, lineHeight: 1.3 }}>
                       {targetPlatform === 'tiktok'
-                        ? 'Xuất bản video trực tiếp lên TikTok (qua Puppeteer) ngay khi bấm nút'
+                        ? 'Xuất bản video lên TikTok ngay khi bấm nút'
                         : 'Xuất bản trực tiếp lên Facebook ngay khi bạn bấm nút'}
                     </div>
                   </button>
@@ -2269,7 +2273,7 @@ export default function ComposePage() {
                 {isPublishNow ? (
                   <div style={{ padding: '12px 14px', borderRadius: 10, background: 'rgba(245, 158, 11, 0.08)', border: '1px dashed rgba(245, 158, 11, 0.35)', color: '#fcd34d', fontSize: 12.5, lineHeight: 1.4 }}>
                     🚀 <strong>Chế độ Đăng ngay đang bật:</strong> {targetPlatform === 'tiktok'
-                      ? `Video sẽ được tự động đăng lên ${selectedTiktokIds.length} tài khoản TikTok qua Puppeteer ngay sau khi bạn bấm xác nhận.`
+                      ? `Video sẽ được tự động đăng lên ${selectedTiktokIds.length} tài khoản TikTok ngay sau khi bạn bấm xác nhận.`
                       : `Bài viết sẽ được gửi lập tức đến Facebook Graph API và xuất bản lên ${selectedPageIds.length} Fanpage đã chọn ngay sau khi bạn bấm xác nhận.`}
                   </div>
                 ) : (
@@ -2293,7 +2297,7 @@ export default function ComposePage() {
                         type="button"
                         className="time-preset-pill"
                         onClick={() => setQuickPresetTime('tonight')}
-                        title="Lên lịch vào khung giờ vàng 20:00 tối"
+                        title="Lên lịch vào 20:00 tối nay"
                       >
                         🌙 Tối nay (20:00)
                       </button>
@@ -2332,12 +2336,12 @@ export default function ComposePage() {
                   <div>
                     <span style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--ink)', display: 'flex', alignItems: 'center', gap: 6 }}>
                       <MessageCircle size={15} style={{ color: 'var(--blue)' }} />
-                      Comment Seeding Boost ({comments.length}/5)
+                      Bình luận bổ sung của Page ({comments.length}/5)
                     </span>
                     <span className="muted" style={{ fontSize: 11, display: 'block', marginTop: 2 }}>
                       {targetPlatform === 'tiktok'
-                        ? 'Bình luận mồi tự động (chỉ áp dụng đối với Fanpage Facebook, TikTok đang phát triển)'
-                        : 'Tự động bình luận mồi sau khi đăng để kích thích thuật toán Facebook đẩy Reach & Feed'}
+                        ? 'Chỉ áp dụng cho Fanpage Facebook'
+                        : 'Page tự bình luận thêm thông tin (cách đặt hàng, giải đáp thường gặp) sau khi bài lên. Bạn có thể ghim bình luận này trên Facebook.'}
                     </span>
                   </div>
 
@@ -2357,10 +2361,10 @@ export default function ComposePage() {
                       }}
                       onClick={handleGenerateAiSeeding}
                       disabled={aiSeedingLoading || !content.trim()}
-                      title="AI đọc bài viết và tự động gợi ý 3 comment mồi chốt đơn"
+                      title="AI đọc bài viết và gợi ý 3 bình luận bổ sung thông tin của Page"
                     >
                       <Sparkles size={13} style={{ marginRight: 4 }} />
-                      {aiSeedingLoading ? 'AI đang viết…' : '✨ AI Gợi ý Seeding'}
+                      {aiSeedingLoading ? 'AI đang viết…' : '✨ AI gợi ý bình luận'}
                     </button>
                     <button
                       className="button button-quiet"
@@ -2391,7 +2395,7 @@ export default function ComposePage() {
                     className="button button-quiet"
                     style={{ minHeight: 22, padding: '0 8px', fontSize: 11, borderRadius: 12, background: 'rgba(245, 158, 11, 0.08)', color: '#fbbf24' }}
                   >
-                    💬 Kêu gọi Inbox (chấm)
+                    💬 Mời nhắn tin
                   </button>
                   <button
                     type="button"
@@ -2399,7 +2403,7 @@ export default function ComposePage() {
                     className="button button-quiet"
                     style={{ minHeight: 22, padding: '0 8px', fontSize: 11, borderRadius: 12, background: 'rgba(16, 185, 129, 0.08)', color: '#34d399' }}
                   >
-                    ⭐ Feedback mồi Q&A
+                    ❓ Giải đáp thường gặp
                   </button>
                   {comments.length > 0 && (
                     <button
@@ -2417,7 +2421,7 @@ export default function ComposePage() {
                 {comments.length === 0 ? (
                   <div style={{ padding: '16px 14px', borderRadius: 10, background: 'rgba(255, 255, 255, 0.02)', border: '1px dashed rgba(255, 255, 255, 0.12)', textAlign: 'center' }}>
                     <p className="muted" style={{ fontSize: 12, margin: 0 }}>
-                      Chưa có comment seeding nào. Bấm <strong>"✨ AI Gợi ý Seeding"</strong> để AI tự động phân tích bài viết và tạo 3 bình luận mồi, hoặc chọn <strong>Mẫu nhanh</strong> phía trên.
+                      Chưa có bình luận bổ sung nào. Bấm <strong>&quot;✨ AI gợi ý bình luận&quot;</strong> để AI đọc bài và gợi ý 3 bình luận của Page, hoặc chọn <strong>Mẫu nhanh</strong> phía trên.
                     </p>
                   </div>
                 ) : (
@@ -2475,7 +2479,7 @@ export default function ComposePage() {
                         <textarea
                           className="field"
                           rows={2}
-                          placeholder={`Nội dung comment seeding #${index + 1} (chỉnh sửa tùy ý)...`}
+                          placeholder={`Nội dung bình luận #${index + 1} của Page...`}
                           value={comment.content}
                           onChange={(event) =>
                             setComments((items) =>

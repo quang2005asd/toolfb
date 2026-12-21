@@ -29,6 +29,7 @@ const {
   disconnectFacebookPage,
   getConnectedFbAccounts,
   disconnectFbAccount,
+  pageAllows,
   syncAllConnectedFbAccounts
 } = require('./utils/FacebookPageConnections');
 const { getSettings, saveMultipleSettings } = require('./utils/SettingsService');
@@ -59,8 +60,10 @@ const {
   accountExists,
   changeOwnPassword,
   createUserByActor,
+  deleteOwnAccount,
   deleteUserByActor,
   ensureAppUserSchema,
+  exportOwnAccount,
   getUserDisplayMap,
   listUsersForActor,
   loginAppUser,
@@ -71,6 +74,8 @@ const {
 } = require('./utils/AppUserService');
 const { PERMISSIONS, assignableRoles, hasPermission, isTopRole, publicRoles, rolesAtOrAbove, rolesBelow } = require('./utils/Roles');
 const aiContentGenerator = require('./utils/AiContentGenerator');
+const { POST_STATES, evaluateContentSafety } = require('./utils/PostStateMachine');
+const { GROUNDING_RULES, CHAT_FOLLOW_UP_RULE, guardAiText } = require('./utils/AiContentGuard');
 // Phần riêng KB-facts (AI Studio): module độc lập — thiếu file hoặc lỗi thì chỉ tắt /api/kb, máy chủ vẫn chạy
 let kbModule = null;
 try {
@@ -90,12 +95,15 @@ const {
   clearCookie,
   clientOrigin,
   facebookRedirectUri,
+  handleWebhookVerification,
   loadSession,
   parseCookies,
   requireAuth,
   requirePermission,
   setCookie,
-  signSession
+  signSession,
+  webhookVerifyToken,
+  webhookVerifyTokenSource
 } = require('./middlewares/auth');
 
 const app = express();
@@ -175,6 +183,12 @@ async function ensurePostOwnershipSchema() {
         ALTER TABLE dbo.Posts ADD created_by_user_id varchar(64) NULL;
       IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name='IX_Posts_created_by_user_id' AND object_id=OBJECT_ID('dbo.Posts'))
         CREATE INDEX IX_Posts_created_by_user_id ON dbo.Posts(created_by_user_id, scheduled_at DESC);
+      IF COL_LENGTH('dbo.Posts', 'review_note') IS NULL
+        ALTER TABLE dbo.Posts ADD review_note nvarchar(1000) NULL;
+      IF COL_LENGTH('dbo.Posts', 'topic_key') IS NULL
+        ALTER TABLE dbo.Posts ADD topic_key varchar(100) NULL;
+      IF COL_LENGTH('dbo.Posts', 'force_review') IS NULL
+        ALTER TABLE dbo.Posts ADD force_review BIT NOT NULL CONSTRAINT DF_Posts_force_review DEFAULT 0;
     `)).catch((error) => {
       postOwnershipSchema = null;
       throw error;
@@ -382,11 +396,57 @@ app.get('/api/auth/facebook/callback', async (req, res) => {
   }
 });
 
+// Giới hạn đăng nhập sai: 8 lần / 15 phút cho mỗi cặp (IP, tài khoản), 30 lần / 15 phút cho mỗi IP.
+// Đăng ký: 10 tài khoản / giờ / IP. Lưu trong bộ nhớ (một tiến trình server), đủ chặn dò mật khẩu tự động.
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const loginFailures = new Map();
+const registerHits = new Map();
+function rateEntry(store, key, windowMs) {
+  const now = Date.now();
+  let entry = store.get(key);
+  if (!entry || now - entry.start > windowMs) {
+    entry = { start: now, count: 0 };
+    store.set(key, entry);
+  }
+  if (store.size > 20000) {
+    for (const [storedKey, value] of store) if (now - value.start > windowMs) store.delete(storedKey);
+  }
+  return entry;
+}
+function loginBlockedFor(ip, identifier) {
+  const pair = rateEntry(loginFailures, `p:${ip}|${identifier}`, LOGIN_WINDOW_MS);
+  const perIp = rateEntry(loginFailures, `i:${ip}`, LOGIN_WINDOW_MS);
+  if (pair.count >= 8 || perIp.count >= 30) {
+    return Math.max(1, Math.ceil((LOGIN_WINDOW_MS - (Date.now() - Math.min(pair.start, perIp.start))) / 60000));
+  }
+  return 0;
+}
+function recordLoginFailure(ip, identifier) {
+  rateEntry(loginFailures, `p:${ip}|${identifier}`, LOGIN_WINDOW_MS).count += 1;
+  rateEntry(loginFailures, `i:${ip}`, LOGIN_WINDOW_MS).count += 1;
+}
+function clearLoginFailures(ip, identifier) {
+  loginFailures.delete(`p:${ip}|${identifier}`);
+}
+
+// PUBLIC_REGISTRATION=closed: tắt tự đăng ký (Admin / Quản lý vẫn tạo tài khoản ở trang Thành viên)
+function publicRegistrationOpen() {
+  return String(process.env.PUBLIC_REGISTRATION || 'open').trim().toLowerCase() !== 'closed';
+}
+
 // Đăng ký: tài khoản mới luôn là Thành viên; đăng ký xong người dùng tự đăng nhập
 app.post('/api/auth/register', async (req, res) => {
+  if (!publicRegistrationOpen()) {
+    return res.status(403).json({ success: false, code: 'registration_closed', message: 'Tool đang tạm dừng đăng ký tài khoản mới. Vui lòng liên hệ quản trị viên để được cấp tài khoản.' });
+  }
+  const registerEntry = rateEntry(registerHits, req.ip, 60 * 60 * 1000);
+  if (registerEntry.count >= 10) {
+    return res.status(429).json({ success: false, message: 'Bạn đã tạo quá nhiều tài khoản từ mạng này. Vui lòng thử lại sau.' });
+  }
   try {
     const { username, email, password, confirmPassword } = req.body || {};
     const user = await registerAppUser({ username, email, password, confirmPassword });
+    registerEntry.count += 1;
     return res.status(201).json({
       success: true,
       user: { username: user.username, email: user.email },
@@ -398,9 +458,15 @@ app.post('/api/auth/register', async (req, res) => {
 });
 
 app.post('/api/auth/login', async (req, res) => {
+  const { identifier, username, password } = req.body || {};
+  const loginKey = String(identifier || username || '').trim().toLowerCase().slice(0, 255);
+  const waitMinutes = loginBlockedFor(req.ip, loginKey);
+  if (waitMinutes) {
+    return res.status(429).json({ success: false, code: 'too_many_attempts', message: `Bạn đã nhập sai quá nhiều lần. Vui lòng thử lại sau khoảng ${waitMinutes} phút.` });
+  }
   try {
-    const { identifier, username, password } = req.body || {};
     const user = await loginAppUser({ identifier: identifier || username, password });
+    clearLoginFailures(req.ip, loginKey);
     setCookie(req, res, SESSION_COOKIE, signSession(user), SESSION_TTL_SECONDS);
     return res.json({
       success: true,
@@ -408,6 +474,9 @@ app.post('/api/auth/login', async (req, res) => {
       message: `Đăng nhập thành công! Xin chào ${user.name}.`
     });
   } catch (error) {
+    if (error instanceof AppUserError && ['wrong_password', 'account_not_found'].includes(error.code)) {
+      recordLoginFailure(req.ip, loginKey);
+    }
     return sendAppUserError(res, 'Login Error', error);
   }
 });
@@ -436,6 +505,82 @@ app.post('/api/profile/password', requireAuth, async (req, res) => {
     return res.json({ success: true, message: 'Đã đổi mật khẩu thành công.' });
   } catch (error) {
     return sendAppUserError(res, 'Change Password Error', error);
+  }
+});
+
+// ═══ XUẤT / XÓA DỮ LIỆU CỦA TÔI (Chính sách quyền riêng tư: người dùng được xem, xuất, xóa dữ liệu) ═══
+// Bảng có cột chủ sở hữu là tài khoản tool. Token / cookie không bao giờ được xuất ra.
+async function selectOwned(pool, query, userId) {
+  try {
+    const result = await pool.request().input('userId', sql.VarChar(64), String(userId)).query(query);
+    return result.recordset;
+  } catch (error) {
+    // Bảng chưa được tạo (tính năng chưa dùng lần nào) → coi như không có dữ liệu
+    if (/no such table|Invalid object name/i.test(error.message)) return [];
+    throw error;
+  }
+}
+
+app.get('/api/profile/export', requireAuth, async (req, res) => {
+  try {
+    const userId = String(req.user.sub);
+    const pool = await getPool();
+    const [account, facebookAccounts, pages, posts, channelGroups, aiConversations, aiDrafts, tiktokAccounts] = await Promise.all([
+      exportOwnAccount(userId),
+      selectOwned(pool, 'SELECT fb_user_id, fb_name, updated_at FROM dbo.ConnectedFbAccounts WHERE app_user_id=@userId', userId),
+      selectOwned(pool, 'SELECT page_id, page_name, category, page_link, fb_account_name, updated_at FROM dbo.FacebookPages WHERE facebook_user_id=@userId', userId),
+      selectOwned(pool, 'SELECT id, page_id, platform, content, media_type, media_links, scheduled_at, status, facebook_post_id, created_at, published_at FROM dbo.Posts WHERE created_by_user_id=@userId ORDER BY id DESC', userId),
+      selectOwned(pool, 'SELECT id, name, color, page_ids, created_at FROM dbo.ChannelGroups WHERE user_id=@userId', userId),
+      selectOwned(pool, 'SELECT id, title, messages_json, created_at, updated_at FROM dbo.AiConversations WHERE user_id=@userId', userId),
+      selectOwned(pool, 'SELECT id, batch_id, title, content, hashtags, status, created_at FROM dbo.AiGeneratedDrafts WHERE user_id=@userId', userId),
+      selectOwned(pool, 'SELECT id, username, nickname, status, created_at FROM dbo.TikTokAccounts WHERE user_id=@userId', userId)
+    ]);
+    res.setHeader('Content-Disposition', `attachment; filename="tool-social-du-lieu-${account.username}.json"`);
+    return res.json({
+      exportedAt: new Date().toISOString(),
+      note: 'Dữ liệu tài khoản của bạn trong Tool Social. Token Facebook và cookie TikTok không được xuất vì lý do bảo mật.',
+      account,
+      facebookAccounts,
+      pages,
+      posts,
+      channelGroups,
+      aiConversations: aiConversations.map((row) => ({ ...row, messages: (() => { try { return JSON.parse(row.messages_json || '[]'); } catch { return []; } })(), messages_json: undefined })),
+      aiDrafts,
+      tiktokAccounts
+    });
+  } catch (error) {
+    return sendAppUserError(res, 'Export Profile Error', error);
+  }
+});
+
+app.delete('/api/profile', requireAuth, async (req, res) => {
+  try {
+    const userId = String(req.user.sub);
+    // Kiểm tra mật khẩu + điều kiện Admin cuối cùng trước, rồi mới dọn dữ liệu
+    const user = await deleteOwnAccount(userId, req.body?.password);
+    const pool = await getPool();
+    const cleanup = [
+      // Bài chưa đăng phải xóa để bộ hẹn giờ không đăng tiếp bằng token của người khác cùng quản lý Page
+      'DELETE FROM dbo.PostComments WHERE post_id IN (SELECT id FROM dbo.Posts WHERE created_by_user_id=@userId)',
+      'DELETE FROM dbo.Posts WHERE created_by_user_id=@userId',
+      'DELETE FROM dbo.FacebookPages WHERE facebook_user_id=@userId',
+      'DELETE FROM dbo.ConnectedFbAccounts WHERE app_user_id=@userId',
+      'DELETE FROM dbo.FacebookUsers WHERE facebook_user_id=@userId',
+      'DELETE FROM dbo.ChannelGroups WHERE user_id=@userId',
+      'DELETE FROM dbo.AiConversations WHERE user_id=@userId',
+      'DELETE FROM dbo.AiGeneratedDrafts WHERE user_id=@userId',
+      'DELETE FROM dbo.TikTokAccounts WHERE user_id=@userId'
+    ];
+    for (const query of cleanup) {
+      await selectOwned(pool, query, userId);
+    }
+    await tokenService.removeAllUserMetaApps(userId).catch((error) => console.warn('[Delete Account] Meta App:', error.message));
+    await messengerService.purgeDisconnectedPageData().catch((error) => console.warn('[Delete Account] Purge:', error.message));
+    clearCookie(req, res, SESSION_COOKIE);
+    console.log(`[Delete Account] Tài khoản ${user.username} đã tự xóa tài khoản và dữ liệu.`);
+    return res.json({ success: true, message: 'Đã xóa tài khoản và toàn bộ dữ liệu của bạn.' });
+  } catch (error) {
+    return sendAppUserError(res, 'Delete Profile Error', error);
   }
 });
 
@@ -649,10 +794,13 @@ app.post('/api/ai/chat', requireAuth, async (req, res) => {
   }
 
   const antiHallucinationRules = `\n\nQUY TẮC BẮT BUỘC KHI VIẾT BÀI ĐĂNG FACEBOOK:
-1. TUYỆT ĐỐI KHÔNG dùng ký hiệu Markdown như **in đậm**, *in nghiêng*, hoặc bất kỳ dấu sao (*) nào. Facebook không hỗ trợ định dạng này và sẽ biến thành chữ xấu. Khi cần nhấn mạnh hãy viết HOA hoặc thêm emoji sinh động.
-2. TUYỆT ĐỐI KHÔNG tự bịa đặt các chi tiết sai thực tế (như tỷ số, bàn thắng, sự việc chưa từng xảy ra).
-3. Nếu có thông tin báo chí hoặc sự kiện người dùng cung cấp ở dưới, BẮT BUỘC phải dựa theo các dữ kiện đó để viết.
-4. Nếu không có dữ kiện cụ thể, hãy tập trung vào chiều sâu cảm xúc, tri ân và hành trình thay vì bịa tình tiết giả định.`;
+- TUYỆT ĐỐI KHÔNG dùng ký hiệu Markdown như **in đậm**, *in nghiêng*, hoặc bất kỳ dấu sao (*) nào. Facebook không hỗ trợ định dạng này. Khi cần nhấn mạnh hãy thêm emoji nhẹ hoặc đặt cụm từ trong ngoặc vuông.
+- TUYỆT ĐỐI KHÔNG tự bịa đặt các chi tiết sai thực tế (như tỷ số, bàn thắng, sự việc chưa từng xảy ra).
+- Nếu có thông tin báo chí hoặc sự kiện người dùng cung cấp ở dưới, BẮT BUỘC phải dựa theo các dữ kiện đó để viết.
+- Nếu không có dữ kiện cụ thể, hãy tập trung vào chiều sâu cảm xúc, tri ân và hành trình thay vì bịa tình tiết giả định.
+
+${GROUNDING_RULES}
+${CHAT_FOLLOW_UP_RULE}`;
   const finalSystemPrompt = `${systemPrompt}${antiHallucinationRules}`;
   const userMessageToSend = newsContext ? `${message}\n${newsContext}` : message;
 
@@ -669,8 +817,13 @@ app.post('/api/ai/chat', requireAuth, async (req, res) => {
 
     if (!rawReply) throw new Error('AI provider returned an empty response.');
 
-    // Làm sạch toàn bộ dấu ** và * không để sót lại cho bài viết Facebook
-    const reply = cleanFacebookContent(rawReply);
+    // Làm sạch toàn bộ dấu ** và * không để sót lại cho bài viết Facebook, rồi chặn thông tin AI tự đặt ra
+    // (SĐT / website / mã giảm giá không có trong những gì người dùng đã nhắn)
+    const guardSource = [message, eventDetails, newsContext, ...history.filter((item) => item.role === 'user').map((item) => item.content)]
+      .filter(Boolean)
+      .join('\n');
+    const guard = guardAiText(cleanFacebookContent(rawReply), guardSource);
+    const reply = guard.text;
 
     // Save both messages into conversation history in DB
     const existingMessages = conv?.messages || [];
@@ -691,7 +844,11 @@ app.post('/api/ai/chat', requireAuth, async (req, res) => {
       success: true,
       reply,
       conversation_id: saved.id,
-      conversation_title: saved.title
+      conversation_title: saved.title,
+      // Cảnh báo nghi bịa thông tin: giao diện nhắc người dùng kiểm tra trước khi đăng
+      warnings: guard.warnings,
+      replaced: guard.replaced,
+      needsReview: guard.warnings.length > 0
     });
   } catch (error) {
     const errMsg = error.response?.data?.error?.message || error.message;
@@ -732,6 +889,7 @@ app.post('/api/ai/blog', requireAuth, async (req, res) => {
     'Viết bằng tiếng Việt, đăng lên Fanpage Facebook dạng bài dài (blog).',
     'TUYỆT ĐỐI KHÔNG dùng Markdown (**, *, #, gạch đầu dòng bằng *). Facebook không hiển thị định dạng này.',
     'Không bịa số liệu, giá, tên người, sự kiện cụ thể nếu người dùng không cung cấp.',
+    GROUNDING_RULES,
     'Chỉ trả về MỘT đối tượng JSON hợp lệ, không thêm chữ nào ngoài JSON.'
   ].join('\n');
   const request = mode === 'outline'
@@ -753,20 +911,35 @@ Trả về JSON: {"title": "...", "intro": "đoạn mở bài 2-3 câu", "sectio
       max_tokens: mode === 'outline' ? 800 : 3500
     });
     const data = parseAiJson(content);
-    const clean = (value, max = 4000) => cleanFacebookContent(String(value || '')).trim().slice(0, max);
+    const guardSource = [topic, audience, title, ...outline].filter(Boolean).join('\n');
+    const blogReplaced = [];
+    const blogWarnings = [];
+    const clean = (value, max = 4000) => {
+      const guarded = guardAiText(cleanFacebookContent(String(value || '')), guardSource);
+      blogReplaced.push(...guarded.replaced);
+      for (const warning of guarded.warnings) {
+        if (!blogWarnings.some((item) => item.key === warning.key)) blogWarnings.push(warning);
+      }
+      return guarded.text.trim().slice(0, max);
+    };
     const sections = (Array.isArray(data.sections) ? data.sections : [])
       .map((section) => ({ heading: clean(section?.heading, 160), body: mode === 'full' ? clean(section?.body) : '' }))
       .filter((section) => section.heading)
       .slice(0, 10);
     if (!sections.length) throw new Error('AI không trả về mục nào — hãy thử lại.');
+    const blogTitle = clean(data.title, 200);
+    const blogIntro = mode === 'full' ? clean(data.intro, 2000) : '';
+    const blogOutro = mode === 'full' ? clean(data.outro, 2000) : '';
     return res.json({
       success: true,
       mode,
+      warnings: blogWarnings,
+      replaced: blogReplaced,
       blog: {
-        title: clean(data.title, 200),
-        intro: mode === 'full' ? clean(data.intro, 2000) : '',
+        title: blogTitle,
+        intro: blogIntro,
         sections,
-        outro: mode === 'full' ? clean(data.outro, 2000) : '',
+        outro: blogOutro,
         hashtags: mode === 'full' && Array.isArray(data.hashtags)
           ? data.hashtags.map((tag) => `#${String(tag || '').replace(/^#+/, '').replace(/\s+/g, '')}`).filter((tag) => tag.length > 1).slice(0, 10)
           : []
@@ -954,10 +1127,14 @@ app.post('/api/ai/drafts/publish', requireAuth, async (req, res) => {
       return res.status(400).json({ success: false, message: 'Danh sách bài đăng trống.' });
     }
 
+    await ensurePostOwnershipSchema();
     const pool = await getPool();
     const results = [];
     // Chỉ được đăng lên Fanpage đã kết nối với tài khoản đang đăng nhập
     const ownedPageIds = new Set((await getConnectedPages(req.user.sub)).map((page) => String(page.id)));
+    // Quản lý / Quản trị viên là người duyệt: bài của họ không phải chờ duyệt
+    const isReviewer = hasPermission(req.user.role, PERMISSIONS.POSTS_TEAM);
+    let heldForReview = 0;
 
     for (const item of draftItems) {
       const { draftId, content, scheduledAt, hashtags, mediaType, mediaLinks } = item;
@@ -966,6 +1143,32 @@ app.post('/api/ai/drafts/publish', requireAuth, async (req, res) => {
         results.push({ draftId, success: false, message: 'Thiếu nội dung hoặc Fanpage chưa được kết nối với tài khoản của bạn.' });
         continue;
       }
+
+      // Kiểm tra an toàn phía máy chủ (không tin trạng thái do trình duyệt gửi lên):
+      // bản nháp BLOCKED không được đăng; PENDING_REVIEW / ngành nhạy cảm phải qua người duyệt;
+      // nội dung đã sửa so với bản nháp được quét lại.
+      let draftRow = null;
+      if (draftId) {
+        draftRow = (await pool.request()
+          .input('id', sql.Int, Number(draftId) || 0)
+          .input('userId', sql.VarChar(64), String(req.user.sub))
+          .query('SELECT id, content, status, force_review, safety_notes, topic_key FROM dbo.AiGeneratedDrafts WHERE id = @id AND user_id = @userId')).recordset[0] || null;
+        if (!draftRow) {
+          results.push({ draftId, success: false, message: 'Không tìm thấy bản nháp AI của bạn.' });
+          continue;
+        }
+      }
+      const finalCheck = evaluateContentSafety('', content.trim(), draftRow?.topic_key || '');
+      const draftState = String(draftRow?.status || '').toUpperCase();
+      if (draftState === POST_STATES.BLOCKED || finalCheck.state === POST_STATES.BLOCKED) {
+        results.push({ draftId, success: false, blocked: true, message: 'Bài bị chặn vì có nội dung dễ vi phạm chính sách quảng cáo / tiêu chuẩn cộng đồng. Hãy sửa nội dung rồi tạo lại.' });
+        continue;
+      }
+      const reviewReasons = [];
+      if (draftState === POST_STATES.PENDING_REVIEW || Number(draftRow?.force_review) === 1) reviewReasons.push(draftRow?.safety_notes || 'Ngành nhạy cảm cần người duyệt');
+      if (finalCheck.state === POST_STATES.PENDING_REVIEW) reviewReasons.push(`Nội dung cần kiểm tra: ${(finalCheck.reasons || []).join('; ') || finalCheck.notes || ''}`);
+      const needsReview = reviewReasons.length > 0 && !isReviewer;
+      const reviewNote = reviewReasons.length ? reviewReasons.join(' | ').slice(0, 1000) : null;
 
       // Append hashtags to content
       let finalContent = content.trim();
@@ -978,7 +1181,8 @@ app.post('/api/ai/drafts/publish', requireAuth, async (req, res) => {
 
       const targetPageIds = [...new Set(pageIds.map(id => String(id).trim()))].filter(id => /^\d+$/.test(id));
       const schedule = scheduledAt ? new Date(scheduledAt) : new Date();
-      const isFbScheduledCandidate = canScheduleOnFacebook({ mediaType: finalMediaType, scheduledAt: schedule });
+      // Bài chờ duyệt không được hẹn giờ lên Facebook, không vào bộ hẹn giờ — chỉ lên lịch khi được duyệt
+      const isFbScheduledCandidate = !needsReview && canScheduleOnFacebook({ mediaType: finalMediaType, scheduledAt: schedule });
 
       const createdPostIds = [];
       let fbScheduledCount = 0;
@@ -991,10 +1195,14 @@ app.post('/api/ai/drafts/publish', requireAuth, async (req, res) => {
             .input('mediaType_' + pageId, sql.VarChar, finalMediaType)
             .input('mediaLinks_' + pageId, sql.NVarChar, JSON.stringify(finalMediaLinks))
             .input('scheduledAt_' + pageId, sql.DateTime2, schedule)
-            .input('status_' + pageId, sql.VarChar, 'pending')
-            .query(`INSERT INTO Posts (page_id, content, media_type, media_links, scheduled_at, status, created_by_user_id) OUTPUT INSERTED.id VALUES (@pageId_${pageId}, @content_${pageId}, @mediaType_${pageId}, @mediaLinks_${pageId}, @scheduledAt_${pageId}, @status_${pageId}, @ownerId_${pageId});`);
+            .input('status_' + pageId, sql.VarChar, needsReview ? 'pending_review' : 'pending')
+            .input('forceReview_' + pageId, sql.Bit, reviewReasons.length ? 1 : 0)
+            .input('reviewNote_' + pageId, sql.NVarChar(1000), reviewNote)
+            .input('topicKey_' + pageId, sql.VarChar(100), draftRow?.topic_key || null)
+            .query(`INSERT INTO Posts (page_id, content, media_type, media_links, scheduled_at, status, created_by_user_id, force_review, review_note, topic_key) OUTPUT INSERTED.id VALUES (@pageId_${pageId}, @content_${pageId}, @mediaType_${pageId}, @mediaLinks_${pageId}, @scheduledAt_${pageId}, @status_${pageId}, @ownerId_${pageId}, @forceReview_${pageId}, @reviewNote_${pageId}, @topicKey_${pageId});`);
           const postId = result.recordset[0].id;
           createdPostIds.push(postId);
+          if (needsReview) continue;
 
           if (isFbScheduledCandidate) {
             try {
@@ -1031,16 +1239,19 @@ app.post('/api/ai/drafts/publish', requireAuth, async (req, res) => {
       // Mark draft as scheduled and save media
       if (draftId) {
         await aiContentGenerator.updateDraft(req.user.sub, draftId, {
-          status: 'scheduled',
+          status: needsReview ? POST_STATES.PENDING_REVIEW : 'scheduled',
           scheduled_at: schedule,
           media_type: finalMediaType,
           media_links: finalMediaLinks
         });
       }
+      if (needsReview) heldForReview += 1;
 
       results.push({
         draftId,
         success: true,
+        pendingReview: needsReview,
+        reviewNote: needsReview ? reviewNote : null,
         postIds: createdPostIds,
         scheduledAt: schedule.toISOString(),
         isFbCloud: fbScheduledCount > 0,
@@ -1051,6 +1262,9 @@ app.post('/api/ai/drafts/publish', requireAuth, async (req, res) => {
     const succeeded = results.filter(r => r.success).length;
     const totalCloud = results.filter(r => r.isFbCloud).length;
     let summaryMsg = `Đã xử lý thành công ${succeeded}/${results.length} bài.`;
+    if (heldForReview > 0) {
+      summaryMsg += ` ${heldForReview} bài thuộc ngành nhạy cảm / cần kiểm tra đã được chuyển sang "Chờ duyệt" — bài chỉ được đăng sau khi Quản lý hoặc Quản trị viên duyệt.`;
+    }
     if (totalCloud > 0) {
       summaryMsg += ` Trong đó có ${totalCloud} bài đã đồng bộ trực tiếp lên lịch Facebook Meta (tắt app vẫn tự động đăng đúng giờ)!`;
     }
@@ -1094,10 +1308,14 @@ app.get('/api/settings', requireAuth, async (req, res) => {
       telegram_alert_on_failed: settings.telegram_alert_on_failed !== false && settings.telegram_alert_on_failed !== 'false'
     };
     // Tài khoản không có quyền cấu hình hệ thống không được thấy thông tin bí mật (dù đã che bớt)
+    // (L22/L31) Tên nhà cung cấp, model và endpoint AI cũng là cấu hình nội bộ: chỉ người cấu hình hệ thống thấy
     if (!canManageSystem) {
       delete publicSettings.ai_api_key_masked;
       delete publicSettings.telegram_bot_token_masked;
       delete publicSettings.telegram_chat_id;
+      delete publicSettings.ai_provider;
+      delete publicSettings.ai_model;
+      delete publicSettings.ai_base_url;
     }
 
     return res.json({
@@ -1109,14 +1327,16 @@ app.get('/api/settings', requireAuth, async (req, res) => {
         hasAccessToken: Boolean(userToken),
         connectedPagesCount: pages.length
       },
-      system: {
-        facebookRedirectUri: canManageSystem ? facebookRedirectUri() : '',
+      // Thông tin hạ tầng (phiên bản, loại CSDL, hàng đợi) chỉ dành cho Quản trị viên
+      system: canManageSystem ? {
+        facebookRedirectUri: facebookRedirectUri(),
         nodeVersion: process.version,
         serverTime: new Date().toISOString(),
         database: process.env.USE_SQLITE === 'true' || process.env.DB_TYPE === 'sqlite' ? 'SQLite' : 'SQL Server',
+        queueMode: process.env.DISABLE_REDIS === 'true' ? 'Bộ hẹn giờ trong server' : 'Hàng đợi Redis',
         dbStatus: 'connected',
         queueStatus: 'running'
-      }
+      } : { serverTime: new Date().toISOString() }
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: 'Lỗi tải thông tin cài đặt: ' + error.message });
@@ -1192,7 +1412,8 @@ function metaAppSetupInfo() {
     domain,
     redirectUri: facebookRedirectUri(),
     webhookUrl: `${origin}/api/webhooks/messenger`,
-    verifyToken: process.env.MESSENGER_VERIFY_TOKEN || null,
+    verifyToken: webhookVerifyToken(),
+    verifyTokenSource: webhookVerifyTokenSource(),
     dataDeletionUrl: `${origin}/api/meta/data-deletion`,
     privacyUrl: `${origin}/privacy/`,
     termsUrl: `${origin}/terms/`
@@ -1547,7 +1768,7 @@ app.get('/api/channels/facebook-status', requireAuth, async (req, res) => {
     // Thông số Webhook để mỗi người dán vào Meta App của mình (sự kiện chỉ được xử lý cho Fanpage của chính chủ app)
     const webhook = {
       callbackUrl: `${clientOrigin()}/api/webhooks/messenger`,
-      verifyToken: process.env.MESSENGER_VERIFY_TOKEN || null,
+      verifyToken: webhookVerifyToken(),
       pageFields: ['messages', 'message_echoes', 'feed'],
       instagramFields: ['messages', 'comments']
     };
@@ -1694,6 +1915,12 @@ async function getMessengerPages(userId) {
   return [...unique.values()];
 }
 
+// Fanpage mà nick Facebook của người dùng có quyền nhắn tin (MESSAGING / MANAGE): chỉ những Page này mới được đọc
+// hội thoại, trả lời, bật trả lời tự động — kể cả khi tài khoản tool khác đã đồng bộ tin của Page đó vào CSDL
+async function getMessagingPages(userId) {
+  return (await getMessengerPages(userId)).filter((page) => pageAllows(page, 'message'));
+}
+
 // Số hội thoại Instagram đã đồng bộ theo Fanpage: "đã liên kết" nhưng 0 hội thoại thường do Meta ẩn tin (Standard Access)
 async function countInstagramConversations(pageIds) {
   const counts = new Map();
@@ -1752,7 +1979,9 @@ async function getOwnedConversation(req) {
   const conversationId = String(req.params.conversationId || '');
   if (!CONVERSATION_ID_PATTERN.test(conversationId)) return null;
   const conversation = await messengerService.getConversationRow(conversationId);
-  if (!conversation || !(await userOwnsPage(req.user.sub, conversation.page_id))) return null;
+  if (!conversation) return null;
+  const pages = await getMessagingPages(req.user.sub);
+  if (!pages.some((page) => String(page.id) === String(conversation.page_id))) return null;
   return conversation;
 }
 
@@ -1794,9 +2023,9 @@ app.get('/api/messenger/conversations', requireAuth, async (req, res) => {
   try {
     const pages = await getMessengerPages(req.user.sub);
     const requested = String(req.query.pageId || 'all');
-    const targetPages = pickOwnedPages(pages, requested);
+    const targetPages = pickOwnedPages(pages.filter((page) => pageAllows(page, 'message')), requested);
     if (requested !== 'all' && targetPages.length === 0) {
-      return res.status(403).json({ success: false, message: 'Fanpage này chưa được kết nối với tài khoản của bạn.' });
+      return res.status(403).json({ success: false, message: 'Fanpage này chưa được kết nối với tài khoản của bạn, hoặc nick Facebook của bạn không có quyền nhắn tin trên Page này.' });
     }
     // sync=1: đồng bộ nhẹ (có giới hạn tần suất) khi server không chạy vòng tự đồng bộ
     if (req.query.sync === '1') {
@@ -1829,7 +2058,7 @@ app.get('/api/messenger/conversations', requireAuth, async (req, res) => {
 app.post('/api/messenger/sync', requireAuth, async (req, res) => {
   try {
     const pages = await getMessengerPages(req.user.sub);
-    const targetPages = pickOwnedPages(pages, String(req.body?.pageId || 'all'));
+    const targetPages = pickOwnedPages(pages.filter((page) => pageAllows(page, 'message')), String(req.body?.pageId || 'all'));
     await instagramService.syncInstagramAccounts(targetPages.map((page) => String(page.id)), messengerService.getPageToken).catch(() => {});
     const results = await Promise.all(targetPages.map(async (page) => {
       try {
@@ -1897,7 +2126,7 @@ app.post('/api/messenger/conversations/:conversationId/messages', requireAuth, h
 
 app.get('/api/messenger/unread', requireAuth, async (req, res) => {
   try {
-    const pages = await getMessengerPages(req.user.sub);
+    const pages = await getMessagingPages(req.user.sub);
     const total = await messengerService.getUnreadTotal(pages.map((page) => String(page.id)));
     return res.json({ success: true, total });
   } catch (error) {
@@ -1908,7 +2137,7 @@ app.get('/api/messenger/unread', requireAuth, async (req, res) => {
 // ═══ TRẢ LỜI TỰ ĐỘNG ═══
 app.get('/api/messenger/auto-reply', requireAuth, async (req, res) => {
   try {
-    const pages = await getMessengerPages(req.user.sub);
+    const pages = await getMessagingPages(req.user.sub);
     const pageIds = pages.map((page) => String(page.id));
     const [settings, described, stats, aiConfig] = await Promise.all([
       autoReplyService.getSettingsMap(pageIds),
@@ -1930,11 +2159,11 @@ app.get('/api/messenger/auto-reply', requireAuth, async (req, res) => {
 
 app.put('/api/messenger/auto-reply', requireAuth, async (req, res) => {
   try {
-    const pages = await getMessengerPages(req.user.sub);
+    const pages = await getMessagingPages(req.user.sub);
     const requestedIds = Array.isArray(req.body?.pageIds) ? req.body.pageIds.map(String) : [];
     const targetPages = pickOwnedPages(pages, requestedIds);
     if (!requestedIds.length || targetPages.length !== new Set(requestedIds).size) {
-      return res.status(403).json({ success: false, message: 'Chỉ cài đặt được cho Fanpage đã kết nối với tài khoản của bạn.' });
+      return res.status(403).json({ success: false, message: 'Chỉ cài đặt được cho Fanpage đã kết nối với tài khoản của bạn và nick Facebook có quyền nhắn tin trên Page.' });
     }
     const { enabled, platforms, mode, templateText, aiInstruction } = req.body || {};
     await autoReplyService.saveSettings({
@@ -1959,7 +2188,7 @@ app.put('/api/messenger/auto-reply', requireAuth, async (req, res) => {
 
 app.post('/api/messenger/auto-reply/preview', requireAuth, async (req, res) => {
   try {
-    const pages = await getMessengerPages(req.user.sub);
+    const pages = await getMessagingPages(req.user.sub);
     const page = pages.find((item) => String(item.id) === String(req.body?.pageId)) || pages[0];
     const { mode, templateText, aiInstruction, sampleText } = req.body || {};
     const preview = await autoReplyService.previewReply({
@@ -1977,7 +2206,7 @@ app.post('/api/messenger/auto-reply/preview', requireAuth, async (req, res) => {
 // ═══ CÂU HỎI GỢI Ý MESSENGER (ICE BREAKERS) ═══
 app.get('/api/messenger/ice-breakers', requireAuth, async (req, res) => {
   try {
-    const pages = await getMessengerPages(req.user.sub);
+    const pages = await getMessagingPages(req.user.sub);
     const [configs, described] = await Promise.all([
       iceBreakerService.getConfigMap(pages.map((page) => String(page.id))),
       describeMessengerPages(pages)
@@ -1996,7 +2225,7 @@ app.get('/api/messenger/ice-breakers', requireAuth, async (req, res) => {
 // Câu hỏi gợi ý đang thật sự hiện trên Messenger của một Fanpage
 app.get('/api/messenger/ice-breakers/:pageId/live', requireAuth, async (req, res) => {
   try {
-    const pages = await getMessengerPages(req.user.sub);
+    const pages = await getMessagingPages(req.user.sub);
     if (!pages.some((page) => String(page.id) === String(req.params.pageId))) {
       return res.status(403).json({ success: false, message: 'Fanpage chưa kết nối với tài khoản của bạn.' });
     }
@@ -2008,7 +2237,7 @@ app.get('/api/messenger/ice-breakers/:pageId/live', requireAuth, async (req, res
 
 app.put('/api/messenger/ice-breakers', requireAuth, async (req, res) => {
   try {
-    const pages = await getMessengerPages(req.user.sub);
+    const pages = await getMessagingPages(req.user.sub);
     const requestedIds = Array.isArray(req.body?.pageIds) ? req.body.pageIds.map(String) : [];
     const targetPages = pickOwnedPages(pages, requestedIds);
     if (!requestedIds.length || targetPages.length !== new Set(requestedIds).size) {
@@ -2135,11 +2364,16 @@ app.post('/api/meta/data-deletion', express.urlencoded({ extended: false }), asy
 // Thông tin công khai cho trang Chính sách quyền riêng tư / Điều khoản / Xóa dữ liệu (Meta yêu cầu khi duyệt app)
 app.get('/api/public/site-info', (_req, res) => {
   return res.json({
-    appName: process.env.PUBLIC_APP_NAME || 'Tool Face',
+    appName: process.env.PUBLIC_APP_NAME || 'Tool Social',
     operatorName: process.env.PUBLIC_OPERATOR_NAME || null,
     contactEmail: process.env.PUBLIC_CONTACT_EMAIL || null,
+    supportEmail: process.env.PUBLIC_SUPPORT_EMAIL || process.env.PUBLIC_CONTACT_EMAIL || null,
+    supportTelegram: process.env.PUBLIC_SUPPORT_TELEGRAM || null,
+    supportZalo: process.env.PUBLIC_SUPPORT_ZALO || null,
+    supportHours: process.env.PUBLIC_SUPPORT_HOURS || null,
     siteUrl: clientOrigin(),
-    policyUpdatedAt: process.env.PUBLIC_POLICY_UPDATED_AT || null
+    policyUpdatedAt: process.env.PUBLIC_POLICY_UPDATED_AT || null,
+    registrationOpen: publicRegistrationOpen()
   });
 });
 
@@ -2164,7 +2398,7 @@ app.get('/api/channels/instagram/:pageId/diagnose', requireAuth, async (req, res
 app.get('/api/channels/tiktok', requireAuth, async (req, res) => {
   try {
     const accounts = await tiktokService.listTikTokAccounts(req.user.sub);
-    return res.json({ success: true, accounts });
+    return res.json({ success: true, accounts, cookiePosting: tiktokService.cookiePostingEnabled() });
   } catch (error) {
     return sendApiError(res, 'TikTok List Accounts Error', error, 'Không thể tải danh sách tài khoản TikTok.');
   }
@@ -2172,6 +2406,9 @@ app.get('/api/channels/tiktok', requireAuth, async (req, res) => {
 
 app.post('/api/channels/tiktok', requireAuth, async (req, res) => {
   try {
+    if (!tiktokService.cookiePostingEnabled()) {
+      return res.status(403).json({ success: false, code: 'tiktok_paused', message: tiktokService.COOKIE_POSTING_PAUSED_MESSAGE });
+    }
     const { cookies, nickname } = req.body;
     if (!cookies) {
       return res.status(400).json({ success: false, message: 'Vui lòng nhập Cookie hoặc Session ID của tài khoản TikTok.' });
@@ -2187,8 +2424,21 @@ app.post('/api/channels/tiktok', requireAuth, async (req, res) => {
   }
 });
 
+// Tài khoản TikTok chỉ chủ sở hữu thao tác được; tài khoản cũ chưa gắn người dùng (user_id trống) chỉ Admin được sửa / xóa
+async function ownedTikTokAccount(req) {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return null;
+  const account = await tiktokService.getTikTokAccountById(id);
+  if (!account) return null;
+  const owner = String(account.user_id || '').trim();
+  if (owner && owner === String(req.user.sub)) return account;
+  if (!owner && req.user.role === 'admin') return account;
+  return null;
+}
+
 app.post('/api/channels/tiktok/:id/check', requireAuth, async (req, res) => {
   try {
+    if (!(await ownedTikTokAccount(req))) return res.status(404).json({ success: false, message: 'Không tìm thấy tài khoản TikTok của bạn.' });
     const result = await tiktokService.checkTikTokAccountHealth(Number(req.params.id));
     return res.json({ success: true, ...result });
   } catch (error) {
@@ -2198,6 +2448,7 @@ app.post('/api/channels/tiktok/:id/check', requireAuth, async (req, res) => {
 
 app.delete('/api/channels/tiktok/:id', requireAuth, async (req, res) => {
   try {
+    if (!(await ownedTikTokAccount(req))) return res.status(404).json({ success: false, message: 'Không tìm thấy tài khoản TikTok của bạn.' });
     await tiktokService.deleteTikTokAccount(Number(req.params.id));
     return res.json({ success: true, message: 'Đã xóa liên kết tài khoản TikTok thành công.' });
   } catch (error) {
@@ -2206,13 +2457,7 @@ app.delete('/api/channels/tiktok/:id', requireAuth, async (req, res) => {
 });
 
 // Webhook Messenger / Instagram: cấu hình Callback URL https://<domain>/api/webhooks/messenger trong Meta App
-app.get('/api/webhooks/messenger', (req, res) => {
-  const verifyToken = process.env.MESSENGER_VERIFY_TOKEN;
-  if (verifyToken && req.query['hub.mode'] === 'subscribe' && req.query['hub.verify_token'] === verifyToken) {
-    return res.status(200).send(String(req.query['hub.challenge'] || ''));
-  }
-  return res.sendStatus(403);
-});
+app.get('/api/webhooks/messenger', handleWebhookVerification);
 
 app.post('/api/webhooks/messenger', handleMetaWebhook);
 
@@ -2333,10 +2578,15 @@ app.post('/api/posts', requireAuth, async (req, res) => {
 
   // ── XỬ LÝ ĐĂNG BÀI TIKTOK ──
   if (platform === 'tiktok') {
+    if (!tiktokService.cookiePostingEnabled()) {
+      return res.status(403).json({ success: false, code: 'tiktok_paused', message: tiktokService.COOKIE_POSTING_PAUSED_MESSAGE });
+    }
     const rawTiktokIds = Array.isArray(req.body.tiktokAccountIds) && req.body.tiktokAccountIds.length > 0
       ? req.body.tiktokAccountIds
       : (req.body.tiktokAccountId ? [req.body.tiktokAccountId] : (Array.isArray(req.body.pageIds) ? req.body.pageIds : []));
-    const targetTiktokIds = [...new Set(rawTiktokIds.map((id) => String(id || '').trim()))].filter(Boolean);
+    // Chỉ đăng bằng tài khoản TikTok người dùng nhìn thấy ở trang Kênh (của chính mình)
+    const ownTiktokIds = new Set((await tiktokService.listTikTokAccounts(req.user.sub).catch(() => [])).map((account) => String(account.id)));
+    const targetTiktokIds = [...new Set(rawTiktokIds.map((id) => String(id || '').trim()))].filter((id) => id && ownTiktokIds.has(id));
 
     if (targetTiktokIds.length === 0) {
       return res.status(400).json({ success: false, message: 'Vui lòng chọn ít nhất một tài khoản TikTok để đăng bài.' });
@@ -2614,12 +2864,91 @@ app.get('/api/posts/stats', requireAuth, async (req, res) => {
 
     const request = pool.request();
     const where = `WHERE ${applyPostScope(req, request)}`;
-    const result = await request.query(`SELECT COUNT(*) AS total, SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) AS pending, SUM(CASE WHEN status='published' THEN 1 ELSE 0 END) AS published, SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) AS failed FROM Posts ${where};`);
+    const result = await request.query(`SELECT COUNT(*) AS total, SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) AS pending, SUM(CASE WHEN status='published' THEN 1 ELSE 0 END) AS published, SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) AS failed, SUM(CASE WHEN status='pending_review' THEN 1 ELSE 0 END) AS pending_review, SUM(CASE WHEN status='rejected' THEN 1 ELSE 0 END) AS rejected FROM Posts ${where};`);
     const stats = result.recordset[0];
-    return res.json({ success: true, stats: { total: Number(stats.total || 0), pending: Number(stats.pending || 0), published: Number(stats.published || 0), failed: Number(stats.failed || 0) } });
+    return res.json({
+      success: true,
+      stats: {
+        total: Number(stats.total || 0),
+        pending: Number(stats.pending || 0),
+        published: Number(stats.published || 0),
+        failed: Number(stats.failed || 0),
+        pendingReview: Number(stats.pending_review || 0),
+        rejected: Number(stats.rejected || 0)
+      }
+    });
   } catch (error) {
     console.error('[Posts Stats Error]', error.message);
     return res.status(500).json({ success: false, message: 'Không thể tải thống kê bài đăng.' });
+  }
+});
+
+// (L08) Thông báo ở thanh trên cùng: bài đăng lỗi, bài chờ duyệt / bị từ chối, Fanpage mất kết nối,
+// bình luận tiêu cực cần chủ Page xem. Chỉ đọc dữ liệu trong phạm vi của tài khoản.
+app.get('/api/notifications', requireAuth, async (req, res) => {
+  try {
+    await ensurePostOwnershipSchema();
+    const pool = await getPool();
+    const items = [];
+    const snippet = (text) => {
+      const value = String(text || '').replace(/\s+/g, ' ').trim();
+      return value.length > 60 ? `${value.slice(0, 60)}…` : value;
+    };
+
+    const failedRequest = pool.request();
+    const failed = (await failedRequest.query(`SELECT TOP 5 id, content, scheduled_at FROM Posts WHERE status = 'failed' AND ${applyPostScope(req, failedRequest)} ORDER BY id DESC`)).recordset;
+    for (const post of failed) {
+      items.push({ id: `failed-${post.id}`, level: 'error', title: `Bài #${post.id} đăng thất bại`, detail: snippet(post.content), href: '/post-planner/list?status=failed', at: post.scheduled_at });
+    }
+
+    const canReview = hasPermission(req.user.role, PERMISSIONS.POSTS_TEAM);
+    const reviewRequest = pool.request();
+    const pendingReview = Number((await reviewRequest.query(`SELECT COUNT(*) AS total FROM Posts WHERE status = 'pending_review' AND ${applyPostScope(req, reviewRequest)}`)).recordset[0]?.total || 0);
+    if (pendingReview > 0) {
+      items.push({
+        id: 'pending-review',
+        level: canReview ? 'warning' : 'info',
+        title: canReview ? `${pendingReview} bài đang chờ bạn duyệt` : `${pendingReview} bài đang chờ Quản lý duyệt`,
+        detail: 'Bài AI ngành nhạy cảm hoặc có thông tin cần kiểm tra trước khi đăng.',
+        href: '/post-planner/list?status=pending_review'
+      });
+    }
+
+    const rejectedRequest = pool.request();
+    const rejected = (await rejectedRequest.query(`SELECT TOP 3 id, review_note FROM Posts WHERE status = 'rejected' AND ${applyPostScope(req, rejectedRequest)} ORDER BY id DESC`)).recordset;
+    for (const post of rejected) {
+      items.push({ id: `rejected-${post.id}`, level: 'warning', title: `Bài #${post.id} bị từ chối`, detail: snippet(post.review_note || 'Người duyệt không ghi lý do.'), href: '/post-planner/list?status=rejected' });
+    }
+
+    const pages = await getConnectedPages(req.user.sub);
+    for (const page of pages.filter((item) => !item.isValid)) {
+      items.push({ id: `page-${page.id}`, level: 'error', title: `Fanpage "${page.name}" mất kết nối`, detail: 'Token không còn hiệu lực — hãy kết nối lại Facebook ở mục Kênh.', href: '/channels' });
+    }
+
+    const moderatedIds = pages.filter((page) => page.canModerate).map((page) => String(page.id));
+    if (moderatedIds.length) {
+      try {
+        const logRequest = pool.request().input('since', sql.DateTime2, new Date(Date.now() - 24 * 3600 * 1000));
+        const placeholders = moderatedIds.slice(0, 50).map((pageId, index) => {
+          logRequest.input(`notifyPage${index}`, sql.VarChar(64), pageId);
+          return `@notifyPage${index}`;
+        }).join(', ');
+        const negative = Number((await logRequest.query(`
+          SELECT COUNT(*) AS total FROM CommentAiLogs
+           WHERE page_id IN (${placeholders}) AND created_at >= @since AND status = 'skipped'
+             AND (error LIKE 'negative_%' OR error LIKE 'profanity_%')
+        `)).recordset[0]?.total || 0);
+        if (negative > 0) {
+          items.push({ id: 'negative-comments', level: 'warning', title: `${negative} bình luận tiêu cực cần bạn xem`, detail: 'Tool không tự trả lời các bình luận này trong 24 giờ qua.', href: '/comment-ai' });
+        }
+      } catch {
+        // Chưa dùng Trả lời bình luận (chưa có bảng nhật ký): bỏ qua
+      }
+    }
+
+    return res.json({ success: true, items, count: items.length });
+  } catch (error) {
+    return sendApiError(res, 'Notifications Error', error, 'Không tải được thông báo.');
   }
 });
 
@@ -3093,6 +3422,47 @@ app.put('/api/posts/:postId/cancel', requireAuth, async (req, res) => {
   }
 });
 
+// ═══ DUYỆT BÀI (bài AI ngành nhạy cảm do Thành viên tạo) — chỉ Quản lý / Quản trị viên ═══
+// approve: chuyển sang Chờ đăng và lên lịch (giờ đã qua thì đăng ngay); reject: chuyển sang Bị từ chối kèm lý do
+app.post('/api/posts/:postId/review', requirePermission(PERMISSIONS.POSTS_TEAM), async (req, res) => {
+  const postId = Number.parseInt(req.params.postId, 10);
+  if (!Number.isSafeInteger(postId) || postId <= 0) return res.status(400).json({ success: false, message: 'ID bài đăng không hợp lệ.' });
+  const action = String(req.body?.action || '');
+  if (!['approve', 'reject'].includes(action)) return res.status(400).json({ success: false, message: 'Thao tác duyệt không hợp lệ.' });
+  try {
+    await ensurePostOwnershipSchema();
+    const pool = await getPool();
+    const checkRequest = pool.request().input('id', sql.Int, postId);
+    const post = (await checkRequest.query(`SELECT id, scheduled_at, status, review_note FROM Posts WHERE id = @id AND ${applyPostScope(req, checkRequest)}`)).recordset[0];
+    if (!post) return res.status(404).json({ success: false, message: 'Không tìm thấy bài đăng hoặc bạn không có quyền.' });
+    if (post.status !== 'pending_review') return res.status(400).json({ success: false, message: 'Bài này không ở trạng thái Chờ duyệt.' });
+
+    const reviewer = req.user.name || req.user.username;
+    const reason = String(req.body?.reason || '').trim().slice(0, 300);
+    if (action === 'reject') {
+      await pool.request()
+        .input('id', sql.Int, postId)
+        .input('note', sql.NVarChar(1000), `Từ chối bởi ${reviewer}${reason ? `: ${reason}` : ''}`)
+        .query("UPDATE Posts SET status = 'rejected', review_note = @note WHERE id = @id AND status = 'pending_review'");
+      return res.json({ success: true, message: 'Đã từ chối bài đăng.' });
+    }
+
+    const planned = new Date(post.scheduled_at);
+    const schedule = Number.isNaN(planned.getTime()) || planned.getTime() < Date.now() ? new Date() : planned;
+    const updated = await pool.request()
+      .input('id', sql.Int, postId)
+      .input('scheduledAt', sql.DateTime2, schedule)
+      .input('note', sql.NVarChar(1000), `Đã duyệt bởi ${reviewer}${reason ? `: ${reason}` : ''}`)
+      .query("UPDATE Posts SET status = 'pending', scheduled_at = @scheduledAt, review_note = @note OUTPUT INSERTED.id WHERE id = @id AND status = 'pending_review'");
+    if (!updated.recordset.length) return res.status(409).json({ success: false, message: 'Bài vừa được người khác xử lý.' });
+    await standaloneScheduler.schedulePost(postId, schedule).catch((error) => console.error(`[Review Post ${postId}]`, error.message));
+    return res.json({ success: true, message: schedule.getTime() <= Date.now() + 60000 ? 'Đã duyệt — bài sẽ được đăng ngay.' : 'Đã duyệt — bài sẽ được đăng đúng giờ đã hẹn.' });
+  } catch (error) {
+    console.error('[Review Post Error]', error.message);
+    return res.status(500).json({ success: false, message: 'Không thể duyệt bài đăng.' });
+  }
+});
+
 // ═══ THỐNG KÊ TƯƠNG TÁC THỜI GIAN THỰC TỪ FACEBOOK GRAPH API (ANALYTICS) ═══
 app.get('/api/posts/:postId/analytics', requireAuth, async (req, res) => {
   const postId = Number.parseInt(req.params.postId, 10);
@@ -3243,7 +3613,7 @@ app.delete('/api/posts/:postId', requireAuth, async (req, res) => {
     const result = await request.query(`SELECT id,page_id,status,facebook_post_id,media_links,created_by_user_id FROM Posts WHERE id=@id AND ${applyPostScope(req, request)}`);
     const post = result.recordset[0];
     if (!post) return res.status(404).json({ success: false, message: 'Không tìm thấy bài đăng.' });
-    if (!['pending', 'failed'].includes(post.status)) return res.status(409).json({ success: false, message: 'Chỉ xóa được bài chờ hoặc thất bại.' });
+    if (!['pending', 'failed', 'pending_review', 'rejected', 'cancelled'].includes(post.status)) return res.status(409).json({ success: false, message: 'Chỉ xóa được bài chờ đăng, chờ duyệt, bị từ chối, đã hủy hoặc thất bại.' });
     if (post.facebook_post_id && post.status === 'pending') {
       await cancelFacebookScheduledPost({ pageId: post.page_id, facebookPostId: post.facebook_post_id });
     }
@@ -3464,6 +3834,7 @@ app.post('/api/posts/bulk-upload', requireAuth, memoryUpload.single('file'), asy
 
       if (isTikTok) {
         try {
+          if (!tiktokService.cookiePostingEnabled()) throw new Error(tiktokService.COOKIE_POSTING_PAUSED_MESSAGE);
           const ttAcc = findTikTokAccount(post.pageId, tiktokAccounts) || defaultTikTok;
           if (!ttAcc) throw new Error('Tài khoản TikTok chưa được kết nối trong hệ thống.');
           const ttId = String(ttAcc.id);

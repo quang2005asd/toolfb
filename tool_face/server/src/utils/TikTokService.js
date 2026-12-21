@@ -5,7 +5,27 @@
 const axios = require('axios');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { sql, getPool } = require('../../config/db');
+const { encryptToken, decryptToken } = require('./FacebookPageConnections');
+
+// L28: đăng TikTok bằng cookie (không qua API chính thức) có thể tạm dừng bằng TIKTOK_COOKIE_POSTING=off.
+// Khi tắt: không liên kết thêm tài khoản, không tạo bài TikTok mới, bài TikTok đang chờ sẽ báo lỗi thay vì mở trình duyệt.
+const COOKIE_POSTING_PAUSED_MESSAGE = 'Đăng TikTok bằng cookie đang tạm dừng theo cấu hình máy chủ (chờ chuyển sang TikTok Content Posting API chính thức).';
+function cookiePostingEnabled() {
+  return !['off', 'false', '0', 'no', 'disabled'].includes(String(process.env.TIKTOK_COOKIE_POSTING || 'on').trim().toLowerCase());
+}
+
+// Cookie TikTok là thông tin đăng nhập: mã hóa AES-256-GCM khi lưu (như token Facebook).
+// Bản ghi cũ lưu dạng JSON thường được mã hóa lại sau khi server chạy ổn định 30 phút (sealLegacyTikTokSecrets); openCookies vẫn đọc được cả hai dạng.
+const sealCookies = (json) => encryptToken(String(json || '[]'));
+function openCookies(stored) {
+  const raw = String(stored || '');
+  if (raw.startsWith('v1.')) return decryptToken(raw) || '[]';
+  return raw || '[]';
+}
+// Session ID chỉ dùng để nhận ra tài khoản đã liên kết: lưu dạng băm, không lưu nguyên văn
+const hashSessionId = (value) => (value ? `sha256:${crypto.createHash('sha256').update(String(value)).digest('hex')}` : '');
 
 /**
  * Phân tích chuỗi cookie hoặc JSON cookie thành định dạng chuẩn
@@ -148,14 +168,15 @@ async function addOrUpdateTikTokAccount({ userId, cookiesRaw, nicknameOverride }
   const existing = await pool.request()
     .input('userId', sql.VarChar(64), String(userId || ''))
     .input('username', sql.VarChar(150), username)
-    .input('sessionId', sql.VarChar(255), sessionId || '')
+    .input('sessionId', sql.VarChar(255), hashSessionId(sessionId))
+    .input('rawSessionId', sql.VarChar(255), String(sessionId || ''))
     .query(`
       SELECT id FROM TikTokAccounts 
-      WHERE (username = @username OR (session_id IS NOT NULL AND session_id != '' AND session_id = @sessionId))
+      WHERE (username = @username OR (session_id IS NOT NULL AND session_id != '' AND session_id IN (@sessionId, @rawSessionId)))
         AND (@userId = '' OR user_id = @userId OR user_id IS NULL OR user_id = '')
     `);
 
-  const cookiesJson = JSON.stringify(cookiesArray);
+  const cookiesJson = sealCookies(JSON.stringify(cookiesArray));
   const nowIso = new Date().toISOString();
 
   if (existing.recordset && existing.recordset.length > 0) {
@@ -164,7 +185,7 @@ async function addOrUpdateTikTokAccount({ userId, cookiesRaw, nicknameOverride }
       .input('id', sql.Int, existingId)
       .input('nickname', sql.NVarChar(200), nickname)
       .input('avatarUrl', sql.NVarChar(1000), avatarUrl)
-      .input('sessionId', sql.VarChar(255), sessionId || '')
+      .input('sessionId', sql.VarChar(255), hashSessionId(sessionId))
       .input('cookiesJson', sql.NVarChar(sql.MAX), cookiesJson)
       .input('status', sql.VarChar(50), 'active')
       .input('nowIso', sql.VarChar(50), nowIso)
@@ -196,7 +217,7 @@ async function addOrUpdateTikTokAccount({ userId, cookiesRaw, nicknameOverride }
     .input('username', sql.VarChar(150), username)
     .input('nickname', sql.NVarChar(200), nickname)
     .input('avatarUrl', sql.NVarChar(1000), avatarUrl)
-    .input('sessionId', sql.VarChar(255), sessionId || '')
+    .input('sessionId', sql.VarChar(255), hashSessionId(sessionId))
     .input('cookiesJson', sql.NVarChar(sql.MAX), cookiesJson)
     .input('status', sql.VarChar(50), 'active')
     .input('nowIso', sql.VarChar(50), nowIso)
@@ -247,7 +268,9 @@ async function getTikTokAccountById(id) {
     .input('id', sql.Int, id)
     .query('SELECT * FROM TikTokAccounts WHERE id = @id');
 
-  return res.recordset?.[0] || null;
+  const account = res.recordset?.[0] || null;
+  // Người gọi (kiểm tra cookie, đăng video) nhận cookie đã giải mã
+  return account ? { ...account, cookies_json: openCookies(account.cookies_json) } : null;
 }
 
 /**
@@ -405,10 +428,42 @@ async function ensureTikTokSchema() {
     END
   `);
 
+  // Chờ 30 phút mới mã hóa dữ liệu cũ: auto-deploy có thể quay về bản trước trong vài phút đầu,
+  // mà bản trước không đọc được cookie đã mã hóa
+  setTimeout(() => {
+    sealLegacyTikTokSecrets().catch((error) => console.error('[TikTok] Không mã hóa được cookie cũ:', error.message));
+  }, LEGACY_SEAL_DELAY_MS).unref();
   console.log('[TikTok] Schema TikTokAccounts và các cột Posts/PostComments đã sẵn sàng.');
 }
 
+const LEGACY_SEAL_DELAY_MS = 30 * 60 * 1000;
+
+// Tài khoản TikTok liên kết trước khi có mã hóa: mã hóa cookie và băm session ID (gọi sau LEGACY_SEAL_DELAY_MS),
+// để dữ liệu cũ cũng đúng như Chính sách quyền riêng tư (không đợi tới lần người dùng liên kết lại).
+
+async function sealLegacyTikTokSecrets() {
+  const pool = await getPool();
+  const rows = (await pool.request().query(`
+    SELECT id, session_id, cookies_json FROM TikTokAccounts
+    WHERE (cookies_json IS NOT NULL AND cookies_json != '' AND cookies_json NOT LIKE 'v1.%')
+       OR (session_id IS NOT NULL AND session_id != '' AND session_id NOT LIKE 'sha256:%')
+  `)).recordset || [];
+  for (const row of rows) {
+    const cookies = String(row.cookies_json || '');
+    const sessionId = String(row.session_id || '');
+    await pool.request()
+      .input('id', sql.Int, row.id)
+      .input('cookiesJson', sql.NVarChar(sql.MAX), cookies && !cookies.startsWith('v1.') ? sealCookies(cookies) : row.cookies_json)
+      .input('sessionId', sql.VarChar(255), sessionId && !sessionId.startsWith('sha256:') ? hashSessionId(sessionId) : row.session_id)
+      .query('UPDATE TikTokAccounts SET cookies_json = @cookiesJson, session_id = @sessionId WHERE id = @id');
+  }
+  if (rows.length) console.log(`[TikTok] Đã mã hóa cookie / băm session ID của ${rows.length} tài khoản liên kết trước đây.`);
+}
+
 module.exports = {
+  COOKIE_POSTING_PAUSED_MESSAGE,
+  sealLegacyTikTokSecrets,
+  cookiePostingEnabled,
   parseCookies,
   validateCookieWithApi,
   addOrUpdateTikTokAccount,

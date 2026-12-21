@@ -340,6 +340,13 @@ async function removeUserMetaApp(appUserId, appId) {
   return { removed: list.length - next.length };
 }
 
+// Tài khoản tool tự xóa: gỡ mọi Meta App riêng đã lưu của tài khoản đó
+async function removeAllUserMetaApps(appUserId) {
+  const settings = await getSettings().catch(() => ({}));
+  if (settings[`${USER_APPS_PREFIX}${appUserId}`]) await saveSetting(`${USER_APPS_PREFIX}${appUserId}`, { apps: [] });
+  if (settings[`${LEGACY_USER_APP_PREFIX}${appUserId}`]) await saveSetting(`${LEGACY_USER_APP_PREFIX}${appUserId}`, '');
+}
+
 // Mọi Meta App đã lưu trong tool: { appId, secrets, appUserIds } (dùng cho Webhook và yêu cầu xóa dữ liệu của Meta).
 // Cùng App ID có thể bị lưu với khóa cũ ở một tài khoản (đã đặt lại App Secret) → giữ mọi khóa để thử lần lượt.
 async function allUserApps() {
@@ -849,6 +856,7 @@ module.exports = {
   onTokensRenewed,
   renewAll,
   requestRenewForPage,
+  removeAllUserMetaApps,
   removeUserMetaApp,
   saveAccountPageSelection,
   saveSystemApp,

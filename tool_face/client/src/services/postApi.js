@@ -103,6 +103,13 @@ export const postApi = {
     return response.data;
   },
 
+  // Duyệt / từ chối bài "Chờ duyệt" (chỉ Quản lý / Quản trị viên)
+  reviewPost: async (postId, action, reason = '') => {
+    postApi.invalidateStatsCache();
+    const response = await api.post(`/posts/${postId}/review`, { action, reason });
+    return response.data;
+  },
+
   // 5. Hủy lịch bài đăng đang chờ
   cancelPost: async (postId) => {
     postApi.invalidateStatsCache();

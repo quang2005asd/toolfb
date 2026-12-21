@@ -399,3 +399,136 @@ html[data-lang-pending] body { visibility: hidden; }
 [data-theme="dark"] .lang-toggle button:hover, body.dark-mode .lang-toggle button:hover { color: #00f2fe; }
 [data-theme="dark"] .lang-toggle button.is-active, body.dark-mode .lang-toggle button.is-active { background: rgba(0, 242, 254, 0.18); color: #00f2fe; }
 @media (max-width: 640px) { .lang-toggle > svg { display: none; } .lang-toggle { padding-left: 4px; } }
+
+/* ═══ THANH TRÊN CÙNG: TRỢ GIÚP & THÔNG BÁO (L07, L08) ═══ */
+.topbar-badge-button { position: relative; }
+.topbar-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--red, #dc2626);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 18px;
+  text-align: center;
+}
+.topbar-dropdown { width: 340px; max-height: 70vh; overflow-y: auto; }
+.topbar-dropdown-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.account-dropdown-item.topbar-notice { align-items: flex-start; }
+.topbar-notice strong { display: block; font-size: 13px; }
+.topbar-notice small { display: block; color: var(--muted); font-size: 11.5px; font-weight: 500; line-height: 1.45; margin-top: 2px; }
+
+/* ═══ VÙNG KÉO THẢ FILE EXCEL (L27): theo tông giao diện sáng / tối ═══ */
+.excel-drop { border: 1.5px dashed rgba(148, 163, 184, 0.7); background: rgba(255, 255, 255, 0.65); }
+.excel-drop.has-file { border: 1.5px solid rgba(37, 99, 235, 0.45); background: rgba(37, 99, 235, 0.03); }
+.excel-drop.dragover { border: 2px dashed #2563eb; background: rgba(37, 99, 235, 0.08); }
+[data-theme="dark"] .excel-drop, body.dark-mode .excel-drop { border-color: rgba(148, 163, 184, 0.35); background: rgba(15, 23, 42, 0.55); color: #e2e8f0; }
+[data-theme="dark"] .excel-drop .muted, body.dark-mode .excel-drop .muted { color: #94a3b8; }
+[data-theme="dark"] .excel-drop.has-file, body.dark-mode .excel-drop.has-file { border-color: rgba(96, 165, 250, 0.5); background: rgba(37, 99, 235, 0.1); }
+[data-theme="dark"] .excel-drop.dragover, body.dark-mode .excel-drop.dragover { border-color: #60a5fa; background: rgba(37, 99, 235, 0.18); }
+
+/* ═══ Trang chủ công khai (L20 / L30) ═══ */
+.lm-brand { text-decoration: none; color: inherit; }
+.landing-modern .lm-brand-title { white-space: nowrap; }
+.lm-brand:hover { text-decoration: none; }
+.lm-brand-mark img { width: 100%; height: 100%; display: block; }
+.landing-modern .lm-nav-actions { display: flex; align-items: center; gap: 10px; }
+.landing-modern .lang-toggle { height: 36px; }
+
+/* Minh họa Lịch đăng ở phần mở đầu */
+.lm-mock { background: #ffffff; padding: 18px 18px 14px; display: flex; flex-direction: column; gap: 12px; }
+.lm-mock-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lm-mock-page { font-size: 14px; font-weight: 800; color: #18181b; }
+.lm-mock-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 700; color: #475569; background: #f1f5f9; border-radius: 99px; padding: 4px 10px; }
+.lm-mock-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.lm-mock-row { display: grid; grid-template-columns: 64px 1fr auto; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid #e7e2d9; border-radius: 14px; background: #fcfbf8; }
+.lm-mock-time { display: flex; flex-direction: column; line-height: 1.2; }
+.lm-mock-time strong { font-size: 15px; color: #18181b; }
+.lm-mock-time span { font-size: 11px; color: #71717a; }
+.lm-mock-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.lm-mock-type { font-size: 12.5px; font-weight: 700; color: #374151; }
+.lm-mock-line { display: block; height: 7px; border-radius: 99px; background: #e5e7eb; width: 92%; }
+.lm-mock-line.short { width: 58%; }
+.lm-mock-status { font-size: 11px; font-weight: 800; border-radius: 99px; padding: 4px 10px; white-space: nowrap; }
+.lm-mock-status.blue { color: #1d4ed8; background: #dbeafe; }
+.lm-mock-status.green { color: #047857; background: #d1fae5; }
+.lm-mock-status.purple { color: #6d28d9; background: #ede9fe; }
+.lm-mock-note { font-size: 11px; color: #a1a1aa; text-align: right; }
+
+/* Dải định dạng hỗ trợ (thay cho 4 con số chưa kiểm chứng) */
+.lm-formats { max-width: 1280px; margin: 0 auto; padding: 0; list-style: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 14px; }
+.lm-formats li { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 700; color: #374151; background: rgba(255, 255, 255, 0.7); border: 1px solid rgba(220, 214, 202, 0.8); border-radius: 99px; padding: 8px 16px; }
+.lm-formats li svg { color: #059669; flex-shrink: 0; }
+
+/* Thẻ tính năng có biểu tượng (không dùng ảnh minh họa) */
+.lm-features-grid--3 { grid-template-columns: repeat(3, 1fr); gap: 22px; }
+.lm-feature-icon { width: 44px; height: 44px; border-radius: 13px; display: grid; place-items: center; margin-bottom: 14px; flex-shrink: 0; }
+.lm-features-grid--3 .lm-feature-bullets li { align-items: flex-start; }
+.lm-features-grid--3 .lm-feature-bullets li svg { margin-top: 2px; }
+
+/* Ba bước */
+.lm-steps { list-style: none; margin: 0 auto; padding: 0; max-width: 1080px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+.lm-step { background: rgba(255, 255, 255, 0.55); border: 1px solid rgba(220, 214, 202, 0.8); border-radius: 18px; padding: 22px 22px 24px; }
+.lm-step-num { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: #2563eb; color: #ffffff; font-weight: 900; font-size: 15px; margin-bottom: 14px; }
+
+/* An toàn & quyền riêng tư */
+.lm-safety { max-width: 820px; margin: 0 auto; background: rgba(255, 255, 255, 0.6); border: 1px solid rgba(220, 214, 202, 0.8); border-radius: 20px; padding: 24px 26px; }
+.lm-safety-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.lm-safety-list li { display: flex; align-items: flex-start; gap: 12px; font-size: 14px; line-height: 1.55; color: #374151; }
+.lm-safety-list li svg { color: #2563eb; flex-shrink: 0; margin-top: 1px; }
+.lm-safety-links { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 18px; padding-top: 16px; border-top: 1px solid #ece7de; font-size: 13.5px; font-weight: 700; }
+.lm-safety-links a { color: #2563eb; }
+
+/* Bảng giá */
+.lm-pricing { max-width: 860px; margin: 0 auto; display: grid; grid-template-columns: 1.2fr 1fr; gap: 20px; align-items: stretch; }
+.lm-plan { background: rgba(255, 255, 255, 0.6); border: 1px solid rgba(220, 214, 202, 0.8); border-radius: 20px; padding: 26px; display: flex; flex-direction: column; }
+.lm-plan.is-featured { border-color: rgba(37, 99, 235, 0.45); box-shadow: 0 16px 40px -12px rgba(37, 99, 235, 0.25); background: #ffffff; }
+.lm-plan-name { font-size: 13px; font-weight: 800; color: #2563eb; text-transform: uppercase; letter-spacing: 0.5px; }
+.lm-plan-price { font-size: 40px; font-weight: 900; color: #18181b; margin: 6px 0 16px; font-family: var(--font-heading); }
+.lm-plan-price.small { font-size: 28px; }
+.lm-plan .lm-btn { margin-top: auto; justify-content: center; }
+
+/* Câu hỏi thường gặp */
+.lm-faq { max-width: 820px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+.lm-faq-item { background: rgba(255, 255, 255, 0.65); border: 1px solid rgba(220, 214, 202, 0.8); border-radius: 14px; padding: 0 18px; }
+.lm-faq-item summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 15px 0; font-size: 14.5px; font-weight: 700; color: #18181b; }
+.lm-faq-item summary::-webkit-details-marker { display: none; }
+.lm-faq-item summary svg { flex-shrink: 0; color: #71717a; transition: transform 0.2s ease; }
+.lm-faq-item[open] summary svg { transform: rotate(180deg); }
+.lm-faq-item p { margin: 0 0 16px; font-size: 13.5px; line-height: 1.65; color: #52525b; }
+
+/* Liên hệ & chân trang */
+.lm-contact-grid--compact { grid-template-columns: repeat(auto-fit, minmax(220px, 280px)); justify-content: center; }
+.lm-contact-empty { text-align: center; font-size: 14px; color: #52525b; }
+.lm-contact-empty a { color: #2563eb; font-weight: 700; }
+.lm-footer-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+.lm-footer-links a { color: #52525b; font-weight: 600; }
+.lm-footer-links a:hover { color: #2563eb; }
+
+@media (max-width: 1024px) {
+  .lm-features-grid--3 { grid-template-columns: repeat(2, 1fr); }
+  .lm-pricing { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .lm-features-grid--3, .lm-steps { grid-template-columns: 1fr; }
+  .lm-mock-row { grid-template-columns: 52px 1fr; }
+  .lm-mock-status { grid-column: 2; justify-self: start; }
+  /* Thanh trên cùng hẹp: chỉ giữ nút Đăng nhập (nút Dùng thử đã có ở phần mở đầu) */
+  .landing-modern .lm-brand-subtitle { display: none; }
+  .landing-modern .lm-auth-actions .lm-btn-primary { display: none; }
+  .landing-modern .lm-header-inner { gap: 10px; }
+  .lm-footer-links { justify-content: center; }
+}

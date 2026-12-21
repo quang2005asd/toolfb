@@ -55,7 +55,7 @@ const escapeLike = (t) => String(t).replace(/[\\%_\[]/g, (c) => `\\${c}`);
 // Che token/khóa trong thông báo lỗi trước khi lưu hoặc trả về
 function maskSecrets(text) {
   let out = String(text ?? '');
-  for (const secret of [process.env.FACEBOOK_APP_SECRET, process.env.AI_API_KEY, process.env.FB_VERIFY_TOKEN]) {
+  for (const secret of [process.env.FACEBOOK_APP_SECRET, process.env.AI_API_KEY, process.env.FB_VERIFY_TOKEN, process.env.MESSENGER_VERIFY_TOKEN, process.env.SESSION_SECRET]) {
     if (secret && String(secret).length >= 6) out = out.split(String(secret)).join('***');
   }
   return out.replace(/EAA[A-Za-z0-9_-]{10,}/g, '***').replace(/access_token=[^&\s"]+/g, 'access_token=***');
@@ -113,6 +113,11 @@ function normalizeRules(saved) {
 }
 
 // ═══ CÀI ĐẶT THEO TỪNG FANPAGE ═══
+// Bình luận tiêu cực / tục tĩu: skip = bỏ qua (mặc định, ghi nhật ký để chủ Page xem), hide = ẩn bình luận
+// trên Facebook, reply = vẫn trả lời nhã nhặn
+const NEGATIVE_ACTIONS = ['skip', 'hide', 'reply'];
+const normalizeNegativeAction = (value) => (NEGATIVE_ACTIONS.includes(value) ? value : 'skip');
+
 function mapSettings(pageId, row) {
   return {
     pageId: String(pageId),
@@ -125,6 +130,7 @@ function mapSettings(pageId, row) {
     shop: row?.shop_info || '',
     vars: cleanVars(parseJson(row?.vars_json, {})),
     facebookSources: parseJson(row?.facebook_sources_json, {}),
+    negativeAction: normalizeNegativeAction(row?.negative_action),
     leadRules: normalizeRules(parseJson(row?.lead_rules_json, null)),
     pollSince: row?.poll_since || null,
     lastSuggestAt: row?.last_suggest_at || null
@@ -146,6 +152,7 @@ async function savePageSettings(pageId, patch, by) {
     shop: patch.shop === undefined ? current.shop : String(patch.shop).slice(0, 3000),
     vars: patch.vars === undefined ? current.vars : cleanVars(patch.vars),
     facebookSources: patch.facebookSources === undefined ? current.facebookSources : patch.facebookSources,
+    negativeAction: patch.negativeAction === undefined ? current.negativeAction : normalizeNegativeAction(patch.negativeAction),
     leadRules: patch.leadRules === undefined ? current.leadRules : patch.leadRules
   };
   const now = new Date();
@@ -153,11 +160,11 @@ async function savePageSettings(pageId, patch, by) {
     UPDATE dbo.CommentAiPageSettings
        SET ai_enabled=@ai, require_approval=@ra, only_templates=@ot, tone=@tone, shop_info=@shop,
            vars_json=@vars, lead_rules_json=@rules, facebook_sources_json=@facebookSources,
-           updated_by=@by, updated_at=@now
+           negative_action=@negativeAction, updated_by=@by, updated_at=@now
      WHERE page_id=@pageId;
     IF @@ROWCOUNT = 0
-      INSERT INTO dbo.CommentAiPageSettings (page_id, ai_enabled, require_approval, only_templates, tone, shop_info, vars_json, lead_rules_json, facebook_sources_json, updated_by, updated_at)
-      VALUES (@pageId, @ai, @ra, @ot, @tone, @shop, @vars, @rules, @facebookSources, @by, @now)
+      INSERT INTO dbo.CommentAiPageSettings (page_id, ai_enabled, require_approval, only_templates, tone, shop_info, vars_json, lead_rules_json, facebook_sources_json, negative_action, updated_by, updated_at)
+      VALUES (@pageId, @ai, @ra, @ot, @tone, @shop, @vars, @rules, @facebookSources, @negativeAction, @by, @now)
   `, [
     PAGE(pageId),
     ['ai', sql.Bit, next.aiEnabled],
@@ -168,6 +175,7 @@ async function savePageSettings(pageId, patch, by) {
     ['vars', MAXT(), JSON.stringify(next.vars)],
     ['rules', MAXT(), JSON.stringify(next.leadRules)],
     ['facebookSources', MAXT(), JSON.stringify(next.facebookSources || {})],
+    ['negativeAction', sql.VarChar(20), next.negativeAction],
     ['by', sql.NVarChar(120), String(by || '')],
     ['now', sql.DateTime2, now]
   ]);
@@ -216,6 +224,7 @@ module.exports = {
   exec,
   fillTemplate,
   getPageSettings,
+  NEGATIVE_ACTIONS,
   isDuplicateError,
   mapSettings,
   maskSecrets,

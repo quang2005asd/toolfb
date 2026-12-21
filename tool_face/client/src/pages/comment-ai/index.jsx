@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import CommentAiShell, { MODE_EVENT } from '../../components/comment-ai/CommentAiShell';
-import ActivityList from '../../components/comment-ai/ActivityList';
+import ActivityList, { isAdminLog } from '../../components/comment-ai/ActivityList';
 import commentAiApi from '../../services/commentAiApi';
 
 const sameDay = (value) => value && new Date(value).toDateString() === new Date().toDateString();
@@ -23,11 +23,14 @@ function Overview({ pageId }) {
     return () => window.removeEventListener(MODE_EVENT, onMode);
   }, []);
 
-  const today = logs.filter((l) => sameDay(l.created_at));
+  // Chỉ đếm bình luận của khách: bỏ thao tác quản trị mẫu và bình luận của chính Page
+  const customerLogs = logs.filter((l) => !isAdminLog(l) && l.error !== 'page_comment');
+  const today = customerLogs.filter((l) => sameDay(l.created_at));
   const byTemplate = today.filter((l) => l.status === 'done' && l.kind === 'template').length;
   const byAi = today.filter((l) => l.status === 'done' && l.kind !== 'template').length;
   const skipped = today.filter((l) => l.status === 'skipped').length;
-  const replied = logs.some((l) => l.status === 'done');
+  const attention = today.filter((l) => /^(negative|profanity)_/.test(String(l.error || ''))).length;
+  const replied = customerLogs.some((l) => l.status === 'done');
   const steps = [
     [templateCount > 0, <>Thêm mẫu trả lời đầu tiên ở tab <Link href="/comment-ai/templates">Mẫu trả lời</Link></>],
     [modeOn === true, 'Chọn cách trả lời ở phía trên (Tắt, Chỉ theo mẫu hoặc AI tự trả lời)'],
@@ -38,7 +41,7 @@ function Overview({ pageId }) {
   return (
     <>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, marginBottom: 16 }}>
-        {[[byTemplate, 'trả lời bằng mẫu hôm nay'], [byAi, 'trả lời bằng AI hôm nay'], [skipped, 'bình luận được bỏ qua']].map(([n, label]) => (
+        {[[byTemplate, 'trả lời bằng mẫu hôm nay'], [byAi, 'trả lời bằng AI hôm nay'], [skipped, 'bình luận được bỏ qua hôm nay'], [attention, 'bình luận tiêu cực cần chủ Page xem']].map(([n, label]) => (
           <section key={label} className="panel" style={{ padding: 16 }}>
             <strong style={{ fontSize: 28, display: 'block', lineHeight: 1.1 }}>{n}</strong>
             <span className="muted">{label}</span>

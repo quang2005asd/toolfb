@@ -27,13 +27,13 @@ export default function FacebookLoginDone() {
 
   return (
     <main className="fb-login-done">
-      <Head><title>Kết nối Facebook · Tool Face</title></Head>
+      <Head><title>Kết nối Facebook · Tool Social</title></Head>
       <section>
         <CheckCircle2 size={28} aria-hidden="true" />
-        <h1>Đã gửi kết quả về Tool Face</h1>
+        <h1>Đã gửi kết quả về Tool Social</h1>
         {stillOpen ? (
           <>
-            <p>Quay lại tab Tool Face để xem kết quả. Bạn có thể đóng cửa sổ này.</p>
+            <p>Quay lại tab Tool Social để xem kết quả. Bạn có thể đóng cửa sổ này.</p>
             <div className="fb-login-done-actions">
               <button type="button" className="button button-primary" onClick={() => window.close()}>Đóng cửa sổ này</button>
               <a className="button button-secondary" href={`/channels/${query ? `?${query}` : ''}`}>Mở trang Kênh tại đây</a>

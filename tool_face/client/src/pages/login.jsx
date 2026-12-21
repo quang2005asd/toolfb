@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import Head from 'next/head';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
@@ -25,6 +26,14 @@ import { useTheme } from '../context/ThemeContext';
 
 const USERNAME_PATTERN = /^[a-z0-9._-]{3,32}$/;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+// Khớp quy tắc ở máy chủ (AppUserService.validateNewPassword): tối thiểu 8 ký tự, có cả chữ và số
+function passwordProblem(password) {
+  if (!password) return '';
+  if (password.length < 8) return `Còn thiếu ${8 - password.length} ký tự (tối thiểu 8)`;
+  if (!/\p{L}/u.test(password) || !/\d/.test(password)) return 'Cần có cả chữ và số';
+  return '';
+}
 
 function FieldHint({ tone, children }) {
   if (!children) return null;
@@ -85,6 +94,13 @@ export default function LoginPage() {
   const [successMessage, setSuccessMessage] = useState('');
   const [suggestRegister, setSuggestRegister] = useState(false);
   const [serverDown, setServerDown] = useState(false);
+  const [registrationOpen, setRegistrationOpen] = useState(true);
+
+  useEffect(() => {
+    authApi.siteInfo()
+      .then((info) => { if (info?.registrationOpen === false) setRegistrationOpen(false); })
+      .catch(() => {});
+  }, []);
 
   // Báo ngay khi máy chủ API đang tắt, tự kiểm tra lại mỗi 5 giây cho tới khi chạy lại
   useEffect(() => {
@@ -111,7 +127,10 @@ export default function LoginPage() {
     const error = router.query.error;
     if (error === 'session_required') setErrorMessage('Vui lòng đăng nhập trước khi tiếp tục.');
     if (router.query.loggedOut === '1') setSuccessMessage('Bạn đã đăng xuất khỏi hệ thống.');
-  }, [router.isReady, router.query.error, router.query.loggedOut]);
+    if (router.query.accountDeleted === '1') setSuccessMessage('Tài khoản và dữ liệu của bạn đã được xóa.');
+    // Nút "Dùng thử miễn phí" ở trang chủ mở thẳng tab Đăng ký
+    if (router.query.tab === 'register') setActiveTab('register');
+  }, [router.isReady, router.query.error, router.query.loggedOut, router.query.accountDeleted, router.query.tab]);
 
   const resetMessages = () => {
     setErrorMessage('');
@@ -206,8 +225,8 @@ export default function LoginPage() {
       setErrorMessage('Gmail / Email không hợp lệ.');
       return;
     }
-    if (regPassword.length < 6) {
-      setErrorMessage('Mật khẩu phải có ít nhất 6 ký tự.');
+    if (passwordProblem(regPassword)) {
+      setErrorMessage('Mật khẩu phải có ít nhất 8 ký tự, gồm cả chữ và số.');
       return;
     }
     if (regPassword !== regConfirmPassword) {
@@ -261,25 +280,26 @@ export default function LoginPage() {
 
   return (
     <main className="login-shell">
+      <Head><title>{activeTab === 'register' ? 'Đăng ký · Tool Social' : 'Đăng nhập · Tool Social'}</title></Head>
       <div style={{ position: 'fixed', top: 20, right: 24, zIndex: 100, display: 'flex', gap: 8, alignItems: 'center' }}>
         <LanguageToggle />
         <button
           className="theme-toggle-btn"
           type="button"
           onClick={toggleTheme}
-          title={theme === 'light' ? 'Chuyển sang Dark Mode' : 'Chuyển sang Tone Trắng'}
+          title={theme === 'light' ? 'Chuyển sang giao diện tối' : 'Chuyển sang giao diện sáng'}
           aria-label="Đổi giao diện Sáng / Tối"
         >
           {theme === 'light' ? <Moon size={16} style={{ color: '#475569' }} /> : <Sun size={16} style={{ color: '#fbbf24' }} />}
-          <span className="theme-toggle-text">{theme === 'light' ? 'Giao diện Tối' : 'Tone Trắng'}</span>
+          <span className="theme-toggle-text">{theme === 'light' ? 'Giao diện tối' : 'Giao diện sáng'}</span>
         </button>
       </div>
       <section className="login-card">
         <div className="login-brand">
-          <Image src="/brand-logo.png" alt="Logo" width={52} height={52} priority />
+          <Image src="/logo.svg" alt="Tool Social" width={52} height={52} priority />
           <div>
-            <span className="eyebrow">AUTO POST FANPAGE</span>
-            <h1>Hệ Thống Quản Lý</h1>
+            <span className="eyebrow">TOOL SOCIAL</span>
+            <h1>Quản lý Fanpage</h1>
           </div>
         </div>
         <p className="login-intro">
@@ -299,7 +319,7 @@ export default function LoginPage() {
             <AlertCircle size={16} />
             <span>
               {errorMessage}
-              {suggestRegister && (
+              {suggestRegister && registrationOpen && (
                 <button type="button" className="auth-inline-link" onClick={goToRegisterWith}>
                   Đăng ký tài khoản mới →
                 </button>
@@ -324,6 +344,7 @@ export default function LoginPage() {
           >
             <LogIn size={15} /> Đăng nhập
           </button>
+          {registrationOpen && (
           <button
             type="button"
             role="tab"
@@ -333,6 +354,7 @@ export default function LoginPage() {
           >
             <UserPlus size={15} /> Đăng ký
           </button>
+          )}
         </div>
 
         {activeTab === 'login' && (
@@ -371,14 +393,18 @@ export default function LoginPage() {
             <button type="submit" className="auth-submit-btn" disabled={loadingLogin || identifierStatus === 'checking'}>
               {loadingLogin ? <><Loader2 size={16} className="spin" /> Đang đăng nhập...</> : <>Đăng nhập <ArrowRight size={16} /></>}
             </button>
-            <p className="auth-switch">
-              Chưa có tài khoản?{' '}
-              <button type="button" className="auth-inline-link" onClick={() => switchTab('register')}>Đăng ký ngay</button>
-            </p>
+            {registrationOpen ? (
+              <p className="auth-switch">
+                Chưa có tài khoản?{' '}
+                <button type="button" className="auth-inline-link" onClick={() => switchTab('register')}>Đăng ký ngay</button>
+              </p>
+            ) : (
+              <p className="auth-switch">Đăng ký công khai đang tạm đóng. Liên hệ quản trị viên để được cấp tài khoản.</p>
+            )}
           </form>
         )}
 
-        {activeTab === 'register' && (
+        {activeTab === 'register' && registrationOpen && (
           <form onSubmit={handleRegister} className="auth-form" noValidate>
             <div className="auth-field">
               <label htmlFor="reg-username"><User size={13} /> Tên đăng nhập</label>
@@ -419,13 +445,14 @@ export default function LoginPage() {
                 id="reg-password"
                 value={regPassword}
                 onChange={(e) => setRegPassword(e.target.value)}
-                placeholder="Tối thiểu 6 ký tự..."
+                placeholder="Tối thiểu 8 ký tự, có chữ và số"
                 autoComplete="new-password"
                 disabled={loadingReg}
                 visible={showPassword}
                 onToggle={() => setShowPassword((v) => !v)}
               />
-              {regPassword && regPassword.length < 6 && <FieldHint tone="error">Còn thiếu {6 - regPassword.length} ký tự</FieldHint>}
+              {passwordProblem(regPassword) && <FieldHint tone="error">{passwordProblem(regPassword)}</FieldHint>}
+              {!regPassword && <small className="auth-hint">Tối thiểu 8 ký tự, có chữ và số; không dùng mật khẩu dễ đoán như 12345678.</small>}
             </div>
             <div className="auth-field">
               <label htmlFor="reg-confirm"><Lock size={13} /> Xác nhận mật khẩu</label>

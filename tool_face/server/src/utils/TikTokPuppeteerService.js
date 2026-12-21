@@ -7,7 +7,7 @@ const path = require('path');
 const axios = require('axios');
 const puppeteer = require('puppeteer-extra');
 const StealthPlugin = require('puppeteer-extra-plugin-stealth');
-const { getTikTokAccountById } = require('./TikTokService');
+const { getTikTokAccountById, cookiePostingEnabled, COOKIE_POSTING_PAUSED_MESSAGE } = require('./TikTokService');
 const { sql, getPool } = require('../../config/db');
 
 // Kích hoạt plugin chống phát hiện bot
@@ -631,6 +631,7 @@ async function executePublishTikTokPost(postId) {
   if (claimResult.recordset.length === 0) return;
 
   try {
+    if (!cookiePostingEnabled()) throw new Error(COOKIE_POSTING_PAUSED_MESSAGE);
     let mediaLinks = [];
     if (post.media_links) {
       try {

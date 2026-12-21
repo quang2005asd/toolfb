@@ -28,10 +28,19 @@ x-app-env: &app-env
   FACEBOOK_LOGIN_CONFIG_MINIMAL: ${FACEBOOK_LOGIN_CONFIG_MINIMAL:-}
   MESSENGER_SYNC_INTERVAL_SECONDS: ${MESSENGER_SYNC_INTERVAL_SECONDS:-5}
   MESSENGER_VERIFY_TOKEN: ${MESSENGER_VERIFY_TOKEN:?Thiếu MESSENGER_VERIFY_TOKEN trong .env}
-  PUBLIC_APP_NAME: ${PUBLIC_APP_NAME:-Tool Face}
+  PUBLIC_APP_NAME: ${PUBLIC_APP_NAME:-Tool Social}
   PUBLIC_OPERATOR_NAME: ${PUBLIC_OPERATOR_NAME:-}
   PUBLIC_CONTACT_EMAIL: ${PUBLIC_CONTACT_EMAIL:?Thiếu PUBLIC_CONTACT_EMAIL (email liên hệ hiện trên trang Chính sách)}
   PUBLIC_POLICY_UPDATED_AT: ${PUBLIC_POLICY_UPDATED_AT:-}
+  # Kênh hỗ trợ hiện ở trang chủ và menu Trợ giúp (để trống = ẩn kênh đó)
+  PUBLIC_SUPPORT_EMAIL: ${PUBLIC_SUPPORT_EMAIL:-}
+  PUBLIC_SUPPORT_ZALO: ${PUBLIC_SUPPORT_ZALO:-}
+  PUBLIC_SUPPORT_TELEGRAM: ${PUBLIC_SUPPORT_TELEGRAM:-}
+  PUBLIC_SUPPORT_HOURS: ${PUBLIC_SUPPORT_HOURS:-}
+  # open = ai cũng tự đăng ký được; closed = chỉ Admin / Quản lý tạo tài khoản
+  PUBLIC_REGISTRATION: ${PUBLIC_REGISTRATION:-open}
+  # off = tạm dừng đăng TikTok bằng cookie (không liên kết thêm, không tạo / đăng bài TikTok)
+  TIKTOK_COOKIE_POSTING: ${TIKTOK_COOKIE_POSTING:-on}
   # AI Bình luận: quét bình luận mới mỗi 2 phút (off = chỉ dùng webhook), giãn cách trả lời trên cùng Fanpage
   POLL_COMMENTS: ${POLL_COMMENTS:-on}
   REPLY_MIN_GAP_MS: ${REPLY_MIN_GAP_MS:-6000}

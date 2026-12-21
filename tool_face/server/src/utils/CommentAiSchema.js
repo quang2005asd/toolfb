@@ -182,6 +182,8 @@ const STATEMENTS = [
      ALTER TABLE dbo.CommentAiPageSettings ADD last_suggest_at datetime2 NULL;`,
   `IF COL_LENGTH(N'dbo.CommentAiPageSettings', N'facebook_sources_json') IS NULL
      ALTER TABLE dbo.CommentAiPageSettings ADD facebook_sources_json nvarchar(max) NULL;`,
+  `IF COL_LENGTH(N'dbo.CommentAiPageSettings', N'negative_action') IS NULL
+     ALTER TABLE dbo.CommentAiPageSettings ADD negative_action varchar(20) NULL;`,
   `IF COL_LENGTH(N'dbo.CommentAiLogs', N'reply_comment_id') IS NULL
      ALTER TABLE dbo.CommentAiLogs ADD reply_comment_id varchar(100) NULL;`,
   `IF OBJECT_ID(N'dbo.CommentAiSuggestions', N'U') IS NULL
@@ -215,6 +217,7 @@ const SQLITE_STATEMENTS = [
     shop_info TEXT,
     vars_json TEXT,
     facebook_sources_json TEXT,
+    negative_action TEXT,
     lead_rules_json TEXT,
     poll_since TEXT,
     last_suggest_at TEXT,
@@ -369,6 +372,9 @@ async function ensureCommentAiSchema() {
         }
         if (!existingSettingColumns.has('facebook_sources_json')) {
           await pool.request().query('ALTER TABLE CommentAiPageSettings ADD COLUMN facebook_sources_json TEXT');
+        }
+        if (!existingSettingColumns.has('negative_action')) {
+          await pool.request().query('ALTER TABLE CommentAiPageSettings ADD COLUMN negative_action TEXT');
         }
         const logColumns = await pool.request().query("SELECT name FROM pragma_table_info('CommentAiLogs')");
         const existingLogColumns = new Set(logColumns.recordset.map((column) => column.name));

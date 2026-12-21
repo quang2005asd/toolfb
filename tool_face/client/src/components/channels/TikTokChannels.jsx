@@ -20,6 +20,7 @@ export default function TikTokChannels({ onCountChange }) {
   const [accounts, setAccounts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState(null);
+  const [paused, setPaused] = useState(false); // L28: máy chủ tạm dừng đăng TikTok bằng cookie
 
   // Modal thêm tài khoản
   const [showAddModal, setShowAddModal] = useState(false);
@@ -36,6 +37,7 @@ export default function TikTokChannels({ onCountChange }) {
       const res = await channelApi.tiktokAccounts();
       const list = res.accounts || [];
       setAccounts(list);
+      setPaused(res.cookiePosting === false);
       onCountChange?.(list.length);
     } catch (err) {
       setNotice({
@@ -117,7 +119,7 @@ export default function TikTokChannels({ onCountChange }) {
         <div>
           <strong style={{ fontSize: 16 }}>{accounts.length} tài khoản TikTok</strong>
           <span className="muted" style={{ marginLeft: 8, fontSize: 13.5 }}>
-            Liên kết bằng Cookie / SessionID (Cách 2) để tự động hóa đăng video qua Puppeteer.
+            Liên kết bằng phiên đăng nhập (cookie) — tính năng thử nghiệm, không dùng API chính thức của TikTok.
           </span>
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
@@ -134,12 +136,21 @@ export default function TikTokChannels({ onCountChange }) {
             type="button"
             className="button button-primary"
             onClick={() => setShowAddModal(true)}
+            disabled={paused}
+            title={paused ? 'Đăng TikTok bằng cookie đang tạm dừng' : undefined}
             style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#FE2C55', borderColor: '#FE2C55', color: '#fff' }}
           >
             <Plus size={16} /> Thêm tài khoản TikTok
           </button>
         </div>
       </div>
+
+      {paused && (
+        <div className="notice settings-inline-notice is-error" style={{ marginBottom: 18 }}>
+          <AlertTriangle size={16} />
+          <span>Đăng TikTok bằng cookie đang tạm dừng theo cấu hình máy chủ. Bài TikTok đã hẹn sẽ không được đăng; hãy chuyển sang đăng thủ công trên TikTok cho tới khi có kết nối qua API chính thức.</span>
+        </div>
+      )}
 
       {notice && (
         <div
@@ -164,7 +175,7 @@ export default function TikTokChannels({ onCountChange }) {
           </div>
           <h3 style={{ fontSize: 18, marginBottom: 8 }}>Chưa có tài khoản TikTok nào được liên kết</h3>
           <p className="muted" style={{ maxWidth: 520, margin: '0 auto 20px', lineHeight: 1.6 }}>
-            Hệ thống hỗ trợ tự động tải video lên kênh TikTok của bạn thông qua trình duyệt ngầm Puppeteer. Bạn chỉ cần dán Cookie đăng nhập một lần duy nhất.
+            Tính năng thử nghiệm: tải video lên kênh TikTok bằng phiên đăng nhập (cookie) bạn dán một lần. Cookie được mã hóa khi lưu và bị xóa khi bạn gỡ tài khoản. Đây không phải API chính thức của TikTok nên TikTok có thể yêu cầu đăng nhập lại.
           </p>
           <button
             type="button"

@@ -792,12 +792,19 @@ let lastInstagramRefresh = 0;
 const webhookSubscriptionRetry = new Map(); // pageId:đuôi token -> thời điểm được thử lại (Infinity = đã đăng ký)
 const WEBHOOK_SUBSCRIBE_RETRY_MS = 10 * 60 * 1000;
 
+// Webhook chỉ dùng được khi tool chạy trên tên miền HTTPS (Meta không gọi http://localhost).
+// Có verify token tự đặt, hoặc CLIENT_ORIGIN là https:// → coi như đã sẵn sàng nhận webhook.
+function webhookDeliveryEnabled() {
+  if (process.env.FB_VERIFY_TOKEN || process.env.MESSENGER_VERIFY_TOKEN) return true;
+  return String(process.env.CLIENT_ORIGIN || '').split(',')[0].trim().toLowerCase().startsWith('https://');
+}
+
 // Fanpage phải được đăng ký với app thì Meta mới gửi webhook tin nhắn (cần quyền pages_manage_metadata).
-// Chỉ chạy khi đã cấu hình webhook (MESSENGER_VERIFY_TOKEN) — bản chạy thử trên máy không đụng tới cài đặt Fanpage.
+// Bản chạy thử trên máy (http://localhost, không đặt verify token) không đụng tới cài đặt Fanpage.
 // Ghi nhớ theo cả token Fanpage: token đổi (vd. đăng nhập lại bằng Meta App mới) thì đăng ký lại với app của token mới.
 async function ensurePageWebhookSubscription(pageId) {
   const key = String(pageId);
-  if (!process.env.MESSENGER_VERIFY_TOKEN) return false;
+  if (!webhookDeliveryEnabled()) return false;
   const token = await getPageToken(key).catch(() => null);
   if (!token) return false;
   const retryKey = `${key}:${String(token).slice(-16)}`;
@@ -898,12 +905,18 @@ function getAutoSyncInfo() {
   return { ...autoSyncState };
 }
 
-// Fanpage không còn tài khoản nào kết nối: xóa tin nhắn, hội thoại, cài đặt trả lời tự động và Instagram liên kết
-// (đúng cam kết ở trang Xóa dữ liệu khi người dùng gỡ kết nối)
+// Fanpage không còn tài khoản nào kết nối: xóa tin nhắn, hội thoại, cài đặt trả lời tự động, Instagram liên kết
+// và dữ liệu cá nhân của AI Bình luận (hồ sơ khách + số điện thoại, nhật ký bình luận, bài nhập từ nhóm…)
+// — đúng cam kết ở Chính sách quyền riêng tư và trang Xóa dữ liệu khi người dùng gỡ kết nối (L39).
+// Giữ lại: mẫu trả lời, cài đặt AI Bình luận (không phải dữ liệu cá nhân) và danh sách ID bình luận đã xử lý
+// (CommentAiProcessedComments / PageReplies — chỉ có ID, giúp không trả lời trùng khi Page được kết nối lại).
 async function purgeDisconnectedPageData() {
   await ensureMessengerSchema();
   const pool = await getPool();
-  const tables = ['MessengerMessages', 'MessengerConversations', 'MessengerAutoReplyLog', 'MessengerAutoReplySettings', 'InstagramAccounts'];
+  const tables = [
+    'MessengerMessages', 'MessengerConversations', 'MessengerAutoReplyLog', 'MessengerAutoReplySettings', 'InstagramAccounts',
+    'CommentAiCustomers', 'CommentAiLogs', 'CommentAiLeads', 'CommentAiNameCache', 'CommentAiWebhookEvents'
+  ];
   const removed = {};
   for (const table of tables) {
     try {

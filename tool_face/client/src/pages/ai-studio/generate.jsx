@@ -33,6 +33,13 @@ import AiImageStudioModal, { resolveMediaUrl } from '../../components/AiImageStu
 import aiApi from '../../services/aiApi';
 import channelApi from '../../services/channelApi';
 import postApi from '../../services/postApi';
+import useAuth from '../../hooks/useAuth';
+import { prepareImageForUpload } from '../../utils/imageCompress';
+import { PERMISSIONS } from '../../utils/permissions';
+
+// (L36) Bản nháp AI ngành nhạy cảm / có thông tin cần kiểm tra phải được Quản lý hoặc Quản trị viên duyệt
+const draftNeedsReview = (draft) => draft?.status === 'PENDING_REVIEW' || Boolean(draft?.force_review);
+const draftBlocked = (draft) => draft?.status === 'BLOCKED';
 
 function stripAsterisks(text) {
   if (!text || typeof text !== 'string') return '';
@@ -49,8 +56,8 @@ const quickTemplates = [
   { label: '3 bài bán hàng', prompt: 'Tạo 3 bài đăng Facebook bán hàng hấp dẫn cho 3 sản phẩm khác nhau: áo thun, giày sneaker, và balo laptop. Mỗi bài có phong cách khác nhau.', icon: '🛍️' },
   { label: '5 bài viral', prompt: 'Tạo 5 bài đăng Facebook viral dễ chia sẻ về các chủ đề: mẹo sống khỏe, công nghệ, tình yêu, sự nghiệp, và du lịch. Mỗi bài phải gây cảm xúc mạnh.', icon: '🔥' },
   { label: 'Lịch 7 ngày', prompt: 'Tạo 7 bài đăng Facebook cho 7 ngày trong tuần, mỗi ngày 1 chủ đề khác nhau: Thứ 2 motivation, Thứ 3 chia sẻ kiến thức, Thứ 4 hài hước, Thứ 5 bán hàng, Thứ 6 review, Thứ 7 giải trí, Chủ nhật cảm ơn.', icon: '📅' },
-  { label: '3 bài review', prompt: 'Tạo 3 bài review sản phẩm chân thực, tự nhiên như khách hàng thật cho: điện thoại, tai nghe bluetooth, và kem chống nắng. Có ưu nhược điểm.', icon: '⭐' },
-  { label: '3 bài seeding', prompt: 'Tạo 3 bài đăng dạng seeding tự nhiên, giả như chia sẻ cá nhân về 3 trải nghiệm: dùng mỹ phẩm, ăn quán mới, và mua đồ online.', icon: '💬' },
+  { label: '3 bài review', prompt: 'Tạo 3 bài Page tự giới thiệu và đánh giá khách quan sản phẩm của shop: điện thoại, tai nghe bluetooth và kem chống nắng. Nêu cả ưu và nhược điểm, không đóng vai khách hàng.', icon: '⭐' },
+  { label: '3 bài hỏi đáp', prompt: 'Tạo 3 bài Page giải đáp câu hỏi khách hay hỏi: cách chọn size, chính sách đổi trả, thời gian giao hàng. Thông tin nào chưa có thì để chỗ trống [ ... ].', icon: '💬' },
   { label: '2 bài event', prompt: 'Tạo 2 bài đăng thông báo sự kiện hấp dẫn: 1 bài sale cuối tuần và 1 bài workshop miễn phí.', icon: '🎉' }
 ];
 
@@ -65,6 +72,9 @@ const toneOptions = [
 ];
 
 export default function AIGeneratePage() {
+  const { can } = useAuth();
+  // Thành viên không tự duyệt được: bài cần duyệt sẽ vào "Chờ duyệt" thay vì đăng ngay
+  const canSelfApprove = can(PERMISSIONS.POSTS_TEAM);
   // Step state: 1 = Input, 2 = Edit drafts, 3 = Confirm publish
   const [step, setStep] = useState(1);
 
@@ -279,8 +289,7 @@ export default function AIGeneratePage() {
         const uploaded = await postApi.uploadMedia(formData);
         newMediaList.push({ ...uploaded, file, mediaType: 'video', previewUrl: URL.createObjectURL(file) });
       } else if (postType === 'story') {
-        const file = files[0];
-        if (file.type.startsWith('image/') && file.size > 1024 * 1024) throw new Error(`Ảnh Story vượt quá dung lượng tối đa 1MB.`);
+        const file = await prepareImageForUpload(files[0]);
         if (file.type.startsWith('video/') && file.size > 100 * 1024 * 1024) throw new Error(`Video Story vượt quá dung lượng tối đa 100MB.`);
         
         const formData = new FormData();
@@ -297,8 +306,8 @@ export default function AIGeneratePage() {
           const uploaded = await postApi.uploadMedia(formData);
           newMediaList.push({ ...uploaded, file: videoFile, mediaType: 'video', previewUrl: URL.createObjectURL(videoFile) });
         } else {
-          for (const img of files) {
-            if (img.size > 1024 * 1024) continue;
+          for (const original of files) {
+            const img = await prepareImageForUpload(original);
             const formData = new FormData();
             formData.append('file', img);
             const uploaded = await postApi.uploadMedia(formData);
@@ -406,6 +415,8 @@ export default function AIGeneratePage() {
 
   // ── Step 3: Publish ──
   const canPublish = drafts.length > 0 && drafts.every(d => d.selected_page_ids?.length > 0);
+  const blockedCount = drafts.filter(draftBlocked).length;
+  const heldCount = canSelfApprove ? 0 : drafts.filter((d) => !draftBlocked(d) && draftNeedsReview(d)).length;
 
   const handlePublish = async () => {
     if (publishing) return;
@@ -541,7 +552,7 @@ export default function AIGeneratePage() {
                 <Wand2 size={13} color="#ec4899" /> Tự động vẽ ảnh AI
               </span>
               <span className="glass-pill-badge" style={{ color: '#10b981' }}>
-                <Clock size={13} color="#10b981" /> Hẹn giờ Meta Cloud
+                <Clock size={13} color="#10b981" /> Đăng theo lịch
               </span>
             </div>
           </div>
@@ -596,7 +607,7 @@ export default function AIGeneratePage() {
               ref={textareaRef}
               value={prompt}
               onChange={e => setPrompt(e.target.value)}
-              placeholder="Mô tả yêu cầu tạo bài... VD: Tạo cho tao 3 bài về 3 chủ đề khác nhau: bán quần áo, review đồ ăn, và mẹo làm đẹp"
+              placeholder="Mô tả yêu cầu tạo bài... VD: Tạo 3 bài về 3 chủ đề khác nhau: bán quần áo, review đồ ăn và mẹo làm đẹp. Nêu rõ tên sản phẩm, giá, ưu đãi thật để AI không phải để trống."
               style={{
                 width: '100%', minHeight: 110, background: 'transparent', border: 'none', outline: 'none',
                 color: 'var(--ink)', fontSize: 15, lineHeight: 1.7, resize: 'none', fontFamily: 'inherit'
@@ -629,7 +640,7 @@ export default function AIGeneratePage() {
                   boxShadow: '0 2px 6px rgba(0,0,0,0.03)'
                 }}
               >
-                <option value="">-- Viết tự do (Không dùng Facts KB) --</option>
+                <option value="">-- Viết tự do (không dùng Kho thông tin khách hàng) --</option>
                 {customerList.map(c => (
                   <option key={c.customer_id} value={c.customer_id} style={{ background: 'var(--panel)', color: 'var(--ink)' }}>
                     {c.customer_id} ({c.confirmed_facts || 0} facts chuẩn)
@@ -824,6 +835,15 @@ export default function AIGeneratePage() {
                     }}>
                       {draft.topic || 'Bài viết'}
                     </span>
+                    {draftBlocked(draft) ? (
+                      <span title={draft.safety_notes} style={{ padding: '4px 10px', borderRadius: 8, fontSize: 11.5, fontWeight: 800, background: 'rgba(239,68,68,0.12)', color: '#dc2626', border: '1px solid rgba(239,68,68,0.3)' }}>
+                        Bị chặn — cần sửa
+                      </span>
+                    ) : draftNeedsReview(draft) && (
+                      <span title={draft.safety_notes} style={{ padding: '4px 10px', borderRadius: 8, fontSize: 11.5, fontWeight: 800, background: 'rgba(168,85,247,0.14)', color: '#7c3aed', border: '1px solid rgba(168,85,247,0.35)' }}>
+                        🛡️ Cần duyệt
+                      </span>
+                    )}
                     {draft.suggested_time && (
                       <span style={{ fontSize: 12, color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: 5 }}>
                         <Clock size={13} color="var(--blue)" /> Gợi ý: {draft.suggested_time}
@@ -1078,17 +1098,30 @@ export default function AIGeneratePage() {
                         }}
                       />
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                        <button type="button" onClick={() => handleSetQuickSchedule(index, 15)} style={{ fontSize: 11, padding: '4px 8px', borderRadius: 6, background: 'var(--apple-glass-bg-subtle)', border: '1px solid rgba(255,255,255,0.45)', color: 'var(--ink)', cursor: 'pointer' }}>+15 phút (FB Cloud)</button>
+                        <button type="button" onClick={() => handleSetQuickSchedule(index, 15)} style={{ fontSize: 11, padding: '4px 8px', borderRadius: 6, background: 'var(--apple-glass-bg-subtle)', border: '1px solid rgba(255,255,255,0.45)', color: 'var(--ink)', cursor: 'pointer' }}>+15 phút</button>
                         <button type="button" onClick={() => handleSetQuickSchedule(index, 60)} style={{ fontSize: 11, padding: '4px 8px', borderRadius: 6, background: 'var(--apple-glass-bg-subtle)', border: '1px solid rgba(255,255,255,0.45)', color: 'var(--ink)', cursor: 'pointer' }}>+1 giờ</button>
                         <button type="button" onClick={() => handleSetQuickSchedule(index, 180)} style={{ fontSize: 11, padding: '4px 8px', borderRadius: 6, background: 'var(--apple-glass-bg-subtle)', border: '1px solid rgba(255,255,255,0.45)', color: 'var(--ink)', cursor: 'pointer' }}>+3 giờ</button>
-                        {draft.scheduled_at && (
+                        {draft.scheduled_at && (canSelfApprove || !draftNeedsReview(draft)) && (
                           <button type="button" onClick={() => handleSetQuickSchedule(index, null)} style={{ fontSize: 11, padding: '4px 8px', borderRadius: 6, background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.2)', color: '#ef4444', cursor: 'pointer' }}>Đăng ngay</button>
                         )}
                       </div>
                     </div>
 
+                    {(draftBlocked(draft) || draftNeedsReview(draft)) && draft.safety_notes && (
+                      <div style={{ fontSize: 11.5, marginTop: 6, padding: '8px 10px', borderRadius: 8, background: draftBlocked(draft) ? 'rgba(239,68,68,0.08)' : 'rgba(168,85,247,0.08)', border: `1px solid ${draftBlocked(draft) ? 'rgba(239,68,68,0.25)' : 'rgba(168,85,247,0.25)'}`, color: 'var(--ink)', lineHeight: 1.5 }}>
+                        <strong>{draftBlocked(draft) ? 'Lý do bị chặn: ' : 'Cần kiểm tra trước khi đăng: '}</strong>{draft.safety_notes}
+                      </div>
+                    )}
+
                     {/* Schedule mode explanation badge */}
                     {(() => {
+                      if (draftNeedsReview(draft) && !canSelfApprove && !draftBlocked(draft)) {
+                        return (
+                          <div className="glass-pill-badge" style={{ color: '#7c3aed', background: 'rgba(168,85,247,0.08)', border: '1px solid rgba(168,85,247,0.25)', fontSize: 11.5, marginTop: 4 }}>
+                            🛡️ Sẽ vào mục &quot;Chờ duyệt&quot; — chỉ đăng sau khi Quản lý / Quản trị viên duyệt
+                          </div>
+                        );
+                      }
                       if (!draft.scheduled_at) {
                         return (
                           <div className="glass-pill-badge" style={{ color: 'var(--muted)', fontSize: 11.5, marginTop: 4 }}>
@@ -1100,20 +1133,20 @@ export default function AIGeneratePage() {
                       if (draft.postType === 'reel' || draft.postType === 'story') {
                         return (
                           <div className="glass-pill-badge" style={{ color: '#f59e0b', background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.25)', fontSize: 11.5, marginTop: 4 }}>
-                            ⚡ Hàng đợi máy tính (Cần mở app khi đến giờ)
+                            ⏱ Máy chủ Tool Social tự đăng khi đến giờ
                           </div>
                         );
                       }
                       if (diffMins >= 11 && diffMins <= 29 * 24 * 60) {
                         return (
                           <div className="glass-pill-badge" style={{ color: '#10b981', background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.25)', fontSize: 11.5, marginTop: 4 }}>
-                            ☁️ Meta Cloud Planner (Tắt máy/app vẫn tự đăng)
+                            ☁️ Đăng theo lịch Facebook (tắt máy vẫn tự đăng)
                           </div>
                         );
                       }
                       return (
                         <div className="glass-pill-badge" style={{ color: '#f59e0b', background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.25)', fontSize: 11.5, marginTop: 4 }}>
-                          ⚠️ Hàng đợi máy (&lt; 11 phút)
+                          ⏱ Máy chủ Tool Social tự đăng khi đến giờ
                         </div>
                       );
                     })()}
@@ -1183,7 +1216,9 @@ export default function AIGeneratePage() {
                   {publishing ? (
                     <><Loader2 size={16} className="animate-spin" /> Đang lên lịch...</>
                   ) : (
-                    <><Send size={16} /> Đăng {drafts.length} bài viết</>
+                    <><Send size={16} /> {heldCount > 0
+                      ? (heldCount === drafts.length - blockedCount ? `Gửi duyệt ${heldCount} bài` : `Đăng ${drafts.length - blockedCount - heldCount} bài · gửi duyệt ${heldCount} bài`)
+                      : `Đăng ${drafts.length - blockedCount} bài viết`}</>
                   )}
                 </button>
               </div>
@@ -1261,7 +1296,8 @@ export default function AIGeneratePage() {
                       <X size={16} color="#ef4444" />
                     )}
                     <div style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <span style={{ fontWeight: 600, color: 'var(--ink)' }}>Bài #{i + 1}: {r.success ? `Đã tạo ${r.postIds?.length || 0} bài đăng` : `❌ ${r.message}`}</span>
+                      <span style={{ fontWeight: 600, color: 'var(--ink)' }}>Bài #{i + 1}: {r.success ? (r.pendingReview ? `Đã gửi ${r.postIds?.length || 0} bài vào mục Chờ duyệt` : `Đã tạo ${r.postIds?.length || 0} bài đăng`) : `❌ ${r.message}`}</span>
+                      {r.pendingReview && r.reviewNote && <small style={{ color: '#7c3aed', flexBasis: '100%' }}>{r.reviewNote}</small>}
                       {r.isFbCloud && (
                         <span style={{ fontSize: 11, padding: '2px 8px', borderRadius: 6, background: 'rgba(16,185,129,0.15)', color: '#10b981', fontWeight: 700, border: '1px solid rgba(16,185,129,0.3)' }}>
                           ☁️ Đã đồng bộ lên lịch Facebook Cloud

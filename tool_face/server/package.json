@@ -2,7 +2,7 @@
   "name": "tool-face-tuan-server",
   "version": "1.0.0",
   "license": "MIT",
-  "description": "Backend Engine cho tool_face_tuan dùng SQL Server",
+  "description": "API Tool Social (Node.js / Express); mặc định SQLite, hỗ trợ SQL Server",
   "main": "src/app.js",
   "scripts": {
     "start": "node src/app.js",

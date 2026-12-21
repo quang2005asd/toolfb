@@ -291,6 +291,8 @@ async function executePublishPost(postId) {
   // Nếu gọi trực tiếp, nhiều người upload cùng lúc sẽ làm server quá tải.
   // Hàng đợi đảm bảo chỉ tối đa TIKTOK_MAX_CONCURRENT_BROWSERS chạy song song.
   if (post.platform === 'tiktok') {
+    const { cookiePostingEnabled, COOKIE_POSTING_PAUSED_MESSAGE } = require('./TikTokService');
+    if (!cookiePostingEnabled()) throw new Error(COOKIE_POSTING_PAUSED_MESSAGE);
     const isStandalone = process.env.DISABLE_REDIS === 'true';
 
     // Lấy tiktok_account_id từ bài đăng

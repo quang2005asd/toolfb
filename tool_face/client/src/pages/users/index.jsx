@@ -136,7 +136,7 @@ function UserFormModal({ mode, target, assignable, onClose, onSaved }) {
           <div className="um-grid-2">
             <div>
               <label className="field-label" htmlFor="um-password">Mật khẩu *</label>
-              <input id="um-password" type="password" className="field" value={form.password} onChange={set('password')} placeholder="Tối thiểu 6 ký tự" autoComplete="new-password" required />
+              <input id="um-password" type="password" className="field" value={form.password} onChange={set('password')} placeholder="Tối thiểu 8 ký tự, có chữ và số" autoComplete="new-password" required />
             </div>
             <div>
               <label className="field-label" htmlFor="um-confirm">Xác nhận mật khẩu *</label>
@@ -202,7 +202,7 @@ function ResetPasswordModal({ target, onClose, onSaved }) {
         {error && <div className="notice um-notice-error"><AlertCircle size={15} /> {error}</div>}
         <div>
           <label className="field-label" htmlFor="um-new-password">Mật khẩu mới</label>
-          <input id="um-new-password" type="password" className="field" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Tối thiểu 6 ký tự" autoComplete="new-password" required />
+          <input id="um-new-password" type="password" className="field" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Tối thiểu 8 ký tự, có chữ và số" autoComplete="new-password" required />
         </div>
         <div>
           <label className="field-label" htmlFor="um-new-confirm">Xác nhận mật khẩu mới</label>

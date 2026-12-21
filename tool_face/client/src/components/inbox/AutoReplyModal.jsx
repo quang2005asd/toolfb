@@ -34,7 +34,7 @@ export default function AutoReplyModal({ onClose, onSaved }) {
   const [applyAll, setApplyAll] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [sampleText, setSampleText] = useState('shgagdwy');
+  const [sampleText, setSampleText] = useState('Shop ơi cho mình hỏi');
   const [preview, setPreview] = useState(null);
   const [previewing, setPreviewing] = useState(false);
   const templateRef = useRef(null);
@@ -149,7 +149,7 @@ export default function AutoReplyModal({ onClose, onSaved }) {
             <span className="ar-title-icon"><Bot size={18} /></span>
             <div>
               <h2>Tự động trả lời tin nhắn</h2>
-              <small className="muted">Trả lời mọi tin nhắn mới của khách — kể cả tin vô nghĩa như “shgagdwy”.</small>
+              <small className="muted">Trả lời mọi tin nhắn mới của khách, kể cả tin chỉ có vài chữ.</small>
             </div>
           </div>
           <button type="button" className="um-icon-btn" onClick={onClose} aria-label="Đóng"><X size={16} /></button>
@@ -261,7 +261,7 @@ export default function AutoReplyModal({ onClose, onSaved }) {
                       <div className="inbox-send-error"><AlertTriangle size={14} /> {preview.error}</div>
                     ) : (
                       <div className="ar-preview">
-                        <div className="ar-preview-customer">{sampleText || 'shgagdwy'}</div>
+                        <div className="ar-preview-customer">{sampleText || 'Shop ơi cho mình hỏi'}</div>
                         <div className="ar-preview-reply">{preview.text}</div>
                         <small className="muted">
                           {preview.modeUsed === 'ai' ? 'AI tự soạn' : preview.modeUsed === 'template_fallback' ? `Dùng mẫu dự phòng${preview.aiError ? ` (AI lỗi: ${preview.aiError})` : ''}` : 'Mẫu cố định'}

@@ -47,7 +47,7 @@ const PRESET_COLORS = ['#00f2fe', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#
 const PLATFORMS = [
   { id: 'facebook', label: 'Facebook', hint: 'Fanpage & nick Facebook' },
   { id: 'instagram', label: 'Instagram', hint: 'Tài khoản liên kết Fanpage' },
-  { id: 'tiktok', label: 'TikTok', hint: 'Tài khoản Cookie / Puppeteer' }
+  { id: 'tiktok', label: 'TikTok', hint: 'Thử nghiệm · đăng bằng cookie' }
 ];
 const UPCOMING_PLATFORMS = ['Zalo OA', 'YouTube'];
 
@@ -1282,7 +1282,7 @@ export default function ChannelsPage() {
                       {tokenStatuses[channel.id] ? (
                         tokenStatuses[channel.id].isValid ? (
                           <span className="status-pill published" style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                            <ShieldCheck size={13} color="#10b981" /> Token sống
+                            <ShieldCheck size={13} color="#10b981" /> Token còn hiệu lực
                           </span>
                         ) : (
                           <span className="status-pill failed" style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
@@ -1671,12 +1671,11 @@ export default function ChannelsPage() {
                 </div>
                 <div>
                   <strong style={{ fontSize: 13.5, color: 'var(--ink)' }}>Thêm qua Page Access Token</strong>
-                  <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>Không cần cấp quyền Meta App phức tạp</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--muted)' }}>Dành cho người dùng nâng cao đã có token của Page</div>
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
-                <span className="glass-pill-badge" style={{ fontSize: 11, color: '#10b981' }}>⚡ 1-Click kết nối</span>
-                <span className="glass-pill-badge" style={{ fontSize: 11, color: 'var(--blue)' }}>🔒 Token vĩnh viễn</span>
+                <span className="glass-pill-badge" style={{ fontSize: 11, color: 'var(--blue)' }}>🔒 Token được mã hóa khi lưu</span>
               </div>
             </div>
           </div>

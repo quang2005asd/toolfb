@@ -1,278 +1,290 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import Head from 'next/head';
 import Link from 'next/link';
-import Image from 'next/image';
 import {
   ArrowRight,
-  Globe2,
-  Sparkles,
-  Zap,
-  Shield,
-  Users,
+  BarChart3,
+  CalendarClock,
   CheckCircle2,
-  FileSpreadsheet,
-  MessageSquare,
+  ChevronDown,
   Clock,
-  LayoutDashboard,
-  Film,
-  TrendingUp,
+  FileSpreadsheet,
+  Inbox,
+  KeyRound,
   Layers,
-  Calendar,
-  Check,
-  ChevronRight,
-  Send,
+  LayoutDashboard,
+  LifeBuoy,
+  Lock,
+  Mail,
   MessageCircle,
-  ExternalLink,
-  Flame,
-  CheckCheck
+  MessagesSquare,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  UserCog,
+  Wallet
 } from 'lucide-react';
 import useAuth from '../hooks/useAuth';
+import LanguageToggle from '../components/LanguageToggle';
+import authApi from '../services/authApi';
+import { supportEmail, telegramLink, zaloLink } from '../utils/supportLinks';
 
-const showcaseTabs = [
-  { id: 'dashboard', label: 'Bảng tin Workspace', icon: LayoutDashboard, img: '/hero-dashboard.jpg', tag: 'DASHBOARD 24/7' },
-  { id: 'ai', label: 'AI Studio LPU', icon: Sparkles, img: '/ai-studio-showcase.jpg', tag: 'AI GENERATOR' },
-  { id: 'excel', label: 'Nhập lịch Excel', icon: FileSpreadsheet, img: '/excel-bulk-showcase.jpg', tag: 'BULK IMPORT' },
-  { id: 'multiformat', label: 'Reels & Story 9:16', icon: Film, img: '/multiformat-showcase.jpg', tag: 'MULTI-FORMAT' }
+// Trang chủ công khai (L20 / L30): một tên thương hiệu, chỉ nói những gì sản phẩm thật sự làm,
+// không đưa số liệu chưa kiểm chứng, không quảng bá seeding / TikTok cookie.
+const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://toolsocial.store').replace(/\/$/, '');
+const SEO = {
+  title: 'Tool Social – Lên lịch đăng bài và quản lý Fanpage, Instagram',
+  description: 'Lên lịch bài đăng, đăng hàng loạt, trả lời tin nhắn và bình luận, viết nội dung bằng AI cho Fanpage Facebook và Instagram. Kết nối bằng đăng nhập Facebook chính thức.'
+};
+
+const NAV = [
+  { href: '#features', label: 'Tính năng' },
+  { href: '#how', label: 'Cách hoạt động' },
+  { href: '#pricing', label: 'Bảng giá' },
+  { href: '#faq', label: 'Câu hỏi thường gặp' }
 ];
 
-const workflowSteps = [
-  {
-    step: '01',
-    title: 'Kết nối Fanpage',
-    desc: 'Liên kết không giới hạn Fanpage qua Token v22.0 dài hạn an toàn.',
-    tag: 'ĐA KÊNH',
-    img: '/step-1-multichannel.jpg'
-  },
-  {
-    step: '02',
-    title: 'Sáng tạo nội dung với AI',
-    desc: 'Tự động tạo caption viral, hashtag chuẩn SEO và giọng văn đa dạng.',
-    tag: 'AI STUDIO',
-    img: '/step-2-ai.jpg'
-  },
-  {
-    step: '03',
-    title: 'Đính kèm Media & Seeding',
-    desc: 'Hỗ trợ Reels 9:16, Story 24h, Album ảnh và bình luận mồi tự động.',
-    tag: 'TỰ ĐỘNG HOÁ',
-    img: '/step-3-seeding.jpg'
-  },
-  {
-    step: '04',
-    title: 'Lên lịch & Xuất bản 24/7',
-    desc: 'Hẹn giờ chính xác từng phút, vận hành ngầm liên tục qua BullMQ.',
-    tag: 'BULLMQ 24/7',
-    img: '/step-4-scheduler.jpg'
-  }
-];
+const FORMATS = ['Bài viết', 'Album ảnh', 'Reels 9:16', 'Tin 24 giờ', 'Blog dài', 'Đăng hàng loạt từ Excel'];
 
-const features = [
+const FEATURES = [
   {
-    title: 'Lên lịch hàng loạt qua Excel',
-    desc: 'Chỉ cần 1 file Excel (.xlsx), bạn có thể lên lịch hàng trăm bài viết cho cả tháng trong 30 giây.',
-    tag: 'SIÊU TỐC',
-    img: '/excel-bulk-showcase.jpg',
-    link: '/post-planner/bulk-upload',
-    actionText: 'Tải file mẫu Excel',
-    color: '#d97706',
-    bullets: ['Bóc tách tiêu đề & link media tự động', 'Dàn đều khung giờ vàng thông minh', 'Báo cáo trực quan từng dòng dữ liệu']
-  },
-  {
-    title: 'Trợ lý AI Studio Sáng Tạo',
-    desc: 'Tích hợp mô hình AI siêu tốc viết caption viral, tạo hashtag xu hướng và giữ chân người xem.',
-    tag: 'AI LPU CHIP',
-    img: '/ai-studio-showcase.jpg',
-    link: '/ai-studio',
-    actionText: 'Trải nghiệm AI Studio',
+    icon: CalendarClock,
     color: '#2563eb',
-    bullets: ['Caption theo từng ngành hàng', 'Tối ưu độ dài bài chuẩn thuật toán', 'Bộ gợi ý prompt mẫu chuyên sâu']
+    title: 'Lên lịch & đăng bài',
+    desc: 'Soạn bài chữ, ảnh, album, video, Reels, Tin; xem trước giống trên Facebook rồi đăng ngay hoặc hẹn giờ chính xác từng phút.',
+    bullets: ['Một bài đăng lên nhiều Fanpage', 'Lịch tuần / tháng, kéo xem nhanh trạng thái'],
+    link: '/post-planner/compose'
   },
   {
-    title: 'Bình luận Seeding Tự Động',
-    desc: 'Tự động ghim bình luận mồi ngay sau khi bài vừa xuất bản để kích thích tương tác tự nhiên.',
-    tag: 'TĂNG TƯƠNG TÁC',
-    img: '/step-3-seeding.jpg',
-    link: '/post-planner/compose',
-    actionText: 'Cấu hình Seeding',
+    icon: FileSpreadsheet,
     color: '#059669',
-    bullets: ['Cài đặt nhiều tầng bình luận mồi', 'Độ trễ hẹn giờ ngẫu nhiên', 'Giữ bài sạch không bị bóp reach']
+    title: 'Đăng hàng loạt',
+    desc: 'Tải nhiều ảnh, video một lần hoặc nhập file Excel – mỗi dòng một bài, Tool Social tự giãn giờ đăng cho bạn.',
+    bullets: ['Tự giãn đều giờ đăng giữa các bài', 'Có file Excel mẫu để điền'],
+    link: '/post-planner/bulk-upload'
   },
   {
-    title: 'Xuất bản Đa Định Dạng Toàn Diện',
-    desc: 'Bắt trọn mọi định dạng hot nhất: Video ngắn Reels 9:16, tin Story 24h và Album nhiều ảnh.',
-    tag: 'REELS · STORY',
-    img: '/multiformat-showcase.jpg',
-    link: '/post-planner/compose',
-    actionText: 'Soạn bài ngay',
+    icon: Sparkles,
     color: '#7c3aed',
-    bullets: ['Facebook Reels 9:16 sắc nét', 'Facebook Story tự biến mất sau 24h', 'Album ảnh tự động dàn khung đẹp']
+    title: 'AI Studio',
+    desc: 'Gợi ý bài đăng, bài blog dài và ảnh minh họa theo giọng văn và ngành hàng của bạn. Bạn luôn xem và sửa trước khi đăng.',
+    bullets: ['Không tự bịa giá, khuyến mãi hay lời khách', 'Bài thuộc ngành nhạy cảm được giữ lại chờ duyệt'],
+    link: '/ai-studio'
+  },
+  {
+    icon: Inbox,
+    color: '#0891b2',
+    title: 'Hộp thư hợp nhất',
+    desc: 'Tin nhắn Messenger và Instagram ở một nơi; bật trả lời tự động bằng mẫu hoặc AI, trong khung 24 giờ của Meta.',
+    bullets: ['Trả lời một lần cho cả cụm tin của khách', 'Bỏ qua nếu nhân viên đã trả lời trước'],
+    link: '/inbox'
+  },
+  {
+    icon: MessagesSquare,
+    color: '#ea580c',
+    title: 'Trả lời bình luận',
+    desc: 'Tự trả lời câu hỏi thường gặp theo mẫu của bạn, thử trước khi bật, bỏ qua bình luận tiêu cực để chủ Page tự xử lý.',
+    bullets: ['Xem trước câu trả lời trước khi bật', 'Nhật ký từng bình luận đã xử lý'],
+    link: '/comment-ai'
+  },
+  {
+    icon: BarChart3,
+    color: '#db2777',
+    title: 'Báo cáo',
+    desc: 'Lượt xem, người xem, tương tác và người theo dõi mới của từng Fanpage, so với kỳ trước 7 / 14 / 30 ngày.',
+    bullets: ['Bài viết nổi bật trong kỳ', 'Số liệu lấy trực tiếp từ Facebook'],
+    link: '/post-planner/dashboard'
   }
 ];
 
-const contacts = [
+const STEPS = [
   {
-    type: 'fb',
-    name: 'Facebook Cá Nhân',
-    handle: 'Nguyễn Việt Quang',
-    action: 'Nhắn tin Messenger',
-    url: 'https://web.facebook.com/nguyen.viet.quang.751589',
-    color: '#1877f2',
-    icon: Globe2,
-    img: '/contact-fb.jpg'
+    title: 'Kết nối Facebook',
+    desc: 'Đăng nhập Facebook, chọn Quyền đầy đủ hoặc Quyền tối giản, rồi chọn những Fanpage muốn quản lý.'
   },
   {
-    type: 'tiktok',
-    name: 'Kênh TikTok Official',
-    handle: '@nvtq.27',
-    action: 'Xem Video Hướng Dẫn',
-    url: 'https://www.tiktok.com/@nvtq.27',
-    color: '#000000',
-    icon: Film,
-    img: '/contact-tiktok.jpg'
+    title: 'Soạn bài',
+    desc: 'Tự viết, nhập file Excel, hoặc để AI Studio gợi ý rồi bạn chỉnh sửa lại cho đúng ý.'
   },
   {
-    type: 'tele',
-    name: 'Cộng Đồng Telegram',
-    handle: '@emquang_toolface',
-    action: 'Vào Nhóm Hỗ Trợ',
-    url: 'https://t.me',
-    color: '#229ed9',
-    icon: Send,
-    img: '/contact-tele.jpg'
-  },
-  {
-    type: 'zalo',
-    name: 'Hotline / Zalo Hỗ Trợ',
-    handle: '0336.672.005 (24/7)',
-    action: 'Chat Zalo Kỹ Thuật',
-    url: 'https://zalo.me/0336672005',
-    color: '#0068ff',
-    icon: MessageCircle,
-    img: '/contact-zalo.jpg'
+    title: 'Lên lịch & theo dõi',
+    desc: 'Tool Social đăng đúng giờ kể cả khi bạn tắt máy; bạn xem lượt xem, tương tác trong Báo cáo.'
   }
 ];
 
-const stats = [
-  { value: '100+', label: 'Fanpage Quản lý', desc: 'Đồng bộ đa tài khoản an toàn' },
-  { value: '10,000+', label: 'Bài đã xuất bản', desc: 'Tự động 24/7 qua hàng đợi' },
-  { value: '99.9%', label: 'Tỉ lệ thành công', desc: 'Cơ chế tự động thử lại khi lỗi' },
-  { value: '0.5s', label: 'Tốc độ phản hồi AI', desc: 'Tích hợp chip AI LPU siêu tốc' }
+const SAFETY = [
+  { icon: KeyRound, text: 'Kết nối qua đăng nhập Facebook chính thức, Tool Social không bao giờ hỏi mật khẩu Facebook của bạn.' },
+  { icon: Lock, text: 'Token Fanpage được mã hóa trước khi lưu.' },
+  { icon: UserCog, text: 'Phân quyền Quản trị viên / Quản lý / Thành viên; mỗi người chỉ thấy Fanpage của mình.' },
+  { icon: Trash2, text: 'Gỡ kết nối, tải dữ liệu của bạn hoặc xóa toàn bộ tài khoản bất cứ lúc nào.' },
+  { icon: ShieldCheck, text: 'Nội dung AI cho ngành nhạy cảm (mỹ phẩm, sức khỏe, tài chính) cần người duyệt trước khi đăng.' }
+];
+
+const PLAN_FEATURES = [
+  'Đầy đủ tính năng: lên lịch, đăng hàng loạt, hộp thư, trả lời bình luận, AI Studio, Báo cáo',
+  'Fanpage Facebook và tài khoản Instagram doanh nghiệp đã liên kết',
+  'Số bài đăng theo giới hạn của Facebook cho từng Fanpage',
+  'Có thông báo trên trang này trước khi áp dụng gói trả phí'
+];
+
+const FAQ = [
+  {
+    q: 'Có cần mật khẩu Facebook không?',
+    a: 'Không. Bạn bấm "Kết nối Facebook" và đăng nhập trên trang của chính Facebook. Tool Social chỉ nhận quyền truy cập Fanpage mà bạn đồng ý cấp, không nhận mật khẩu.'
+  },
+  {
+    q: 'Vì sao cần chọn quyền khi kết nối?',
+    a: 'Quyền tối giản đủ để đăng bài và xem báo cáo. Quyền đầy đủ thêm hộp thư Messenger / Instagram và trả lời bình luận. Bạn có thể cấp thêm quyền sau ở trang Kênh.'
+  },
+  {
+    q: 'Token có hết hạn không?',
+    a: 'Tool Social tự đổi sang token dài hạn và tự kiểm tra định kỳ. Khi Facebook thu hồi quyền (đổi mật khẩu, gỡ ứng dụng…), trang Kênh sẽ báo để bạn kết nối lại.'
+  },
+  {
+    q: 'Vì sao Báo cáo chưa có số liệu?',
+    a: 'Báo cáo lấy số liệu trực tiếp từ Facebook, cần quyền xem thông tin chi tiết của Fanpage. Facebook có thể trễ tới 48 giờ với Fanpage mới hoặc bài mới đăng.'
+  },
+  {
+    q: 'Vì sao chỉ trả lời tin nhắn trong 24 giờ?',
+    a: 'Đây là quy định của Meta: Fanpage chỉ được nhắn cho khách trong 24 giờ kể từ tin nhắn gần nhất của khách.'
+  },
+  {
+    q: 'Làm sao xóa dữ liệu của tôi?',
+    a: 'Vào Cài đặt → Dữ liệu của tôi để tải về hoặc xóa tài khoản. Nếu không đăng nhập được, xem hướng dẫn ở trang Xóa dữ liệu.'
+  }
+];
+
+const PREVIEW_ROWS = [
+  { time: '09:00', day: 'Thứ Hai', type: 'Bài viết', status: 'Đã lên lịch', tone: 'blue' },
+  { time: '11:30', day: 'Thứ Ba', type: 'Album ảnh', status: 'Đã đăng', tone: 'green' },
+  { time: '19:30', day: 'Thứ Tư', type: 'Reels 9:16', status: 'Chờ duyệt', tone: 'purple' },
+  { time: '20:00', day: 'Thứ Sáu', type: 'Tin 24 giờ', status: 'Đã lên lịch', tone: 'blue' }
 ];
 
 export default function LandingPage() {
   const { user } = useAuth();
-  const [activeTab, setActiveTab] = useState(0);
+  const [site, setSite] = useState({ appName: 'Tool Social', operatorName: null, registrationOpen: true });
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      setActiveTab((prev) => (prev + 1) % showcaseTabs.length);
-    }, 4500);
-    return () => clearInterval(timer);
+    let active = true;
+    authApi.siteInfo()
+      .then((info) => { if (active && info) setSite((prev) => ({ ...prev, ...info })); })
+      .catch(() => {});
+    return () => { active = false; };
   }, []);
+
+  const startHref = site.registrationOpen === false ? '/login' : '/login?tab=register';
+  const startLabel = site.registrationOpen === false ? 'Đăng nhập' : 'Dùng thử miễn phí';
+  const email = supportEmail(site);
+  const zalo = zaloLink(site.supportZalo);
+  const telegram = telegramLink(site.supportTelegram);
+  const contacts = [
+    email && { icon: Mail, color: '#2563eb', name: 'Email hỗ trợ', handle: email, href: `mailto:${email}`, action: 'Gửi email' },
+    zalo && { icon: MessageCircle, color: '#0068ff', name: 'Zalo hỗ trợ', handle: String(site.supportZalo), href: zalo, action: 'Nhắn Zalo' },
+    telegram && { icon: MessageCircle, color: '#0088cc', name: 'Nhóm Telegram', handle: String(site.supportTelegram), href: telegram, action: 'Tham gia nhóm' }
+  ].filter(Boolean);
 
   return (
     <div className="landing-modern">
-      {/* ── HEADER NAVIGATION ── */}
+      <Head>
+        <title>{SEO.title}</title>
+        <meta name="description" content={SEO.description} />
+        <link rel="canonical" href={`${SITE_URL}/`} />
+        <meta property="og:type" content="website" />
+        <meta property="og:site_name" content="Tool Social" />
+        <meta property="og:url" content={`${SITE_URL}/`} />
+        <meta property="og:title" content={SEO.title} />
+        <meta property="og:description" content={SEO.description} />
+        <meta property="og:image" content={`${SITE_URL}/og-image.png`} />
+        <meta property="og:image:width" content="1200" />
+        <meta property="og:image:height" content="630" />
+        <meta property="og:locale" content="vi_VN" />
+        <meta property="og:locale:alternate" content="en_US" />
+        <meta name="twitter:card" content="summary_large_image" />
+        <meta name="twitter:title" content={SEO.title} />
+        <meta name="twitter:description" content={SEO.description} />
+        <meta name="twitter:image" content={`${SITE_URL}/og-image.png`} />
+      </Head>
+
+      {/* ── THANH TRÊN CÙNG ── */}
       <header className="lm-header">
         <div className="lm-header-inner">
-          <div className="lm-brand">
+          <Link href="/" className="lm-brand" aria-label="Tool Social – trang chủ">
             <div className="lm-brand-mark">
-              <Image src="/brand-logo.png" alt="Logo" width={40} height={40} priority style={{ borderRadius: 10, objectFit: 'cover' }} />
+              <img src="/logo.svg" alt="" width={40} height={40} />
             </div>
             <div>
-              <div className="lm-brand-title">Em Quang Tool Face</div>
-              <div className="lm-brand-subtitle">Facebook Automation Suite</div>
+              <div className="lm-brand-title" translate="no">Tool Social</div>
+              <div className="lm-brand-subtitle">Quản lý Fanpage & Instagram</div>
             </div>
-          </div>
+          </Link>
 
+          <nav className="lm-menu-nav" aria-label="Mục trên trang">
+            {NAV.map((item) => (
+              <a key={item.href} href={item.href} className="lm-menu-link">{item.label}</a>
+            ))}
+          </nav>
 
           <div className="lm-nav-actions">
+            <LanguageToggle />
             {user ? (
-              <div className="lm-user-group">
-                <Link href="/dashboard" className="lm-user-pill" title="Workspace cá nhân">
-                  {user.avatar ? (
-                    <img src={user.avatar} alt={user.name} className="lm-user-avatar" referrerPolicy="no-referrer" />
-                  ) : (
-                    <span className="lm-user-fallback">{user.name?.charAt(0)?.toUpperCase() || 'U'}</span>
-                  )}
-                  <div className="lm-user-meta">
-                    <span className="lm-user-name">{user.name}</span>
-                    <span className="lm-user-status">● Đang hoạt động</span>
-                  </div>
-                </Link>
-                <Link href="/dashboard" className="lm-btn lm-btn-primary">
-                  <LayoutDashboard size={15} /> Vào Workspace
-                </Link>
-              </div>
+              <Link href="/dashboard" className="lm-btn lm-btn-primary">
+                <LayoutDashboard size={15} /> Vào Workspace
+              </Link>
             ) : (
               <div className="lm-auth-actions">
-                <Link href="/login" className="lm-btn lm-btn-outline">
-                  Đăng nhập
-                </Link>
-                <Link href="/login" className="lm-btn lm-btn-primary">
-                  <Globe2 size={15} /> Bắt đầu ngay
-                </Link>
+                <Link href="/login" className="lm-btn lm-btn-outline">Đăng nhập</Link>
+                <Link href={startHref} className="lm-btn lm-btn-primary">{startLabel}</Link>
               </div>
             )}
           </div>
         </div>
       </header>
 
-      {/* ── NOTICE TICKER (FLOATING LUXURY CAPSULE) ── */}
+      {/* ── TIN MỚI ── */}
       <div className="lm-ticker-wrap">
         <div className="lm-ticker-pill">
           <span className="lm-ticker-live-dot" />
-          <span className="lm-ticker-badge">MỚI NHẤT</span>
-          <span className="lm-ticker-text">
-            Hỗ trợ toàn diện Facebook Graph API v22.0 · Đăng Reels 9:16 · Story 24h · Album ảnh · AI Studio LPU
-          </span>
-          <Link href="/post-planner/compose" className="lm-ticker-action">
-            Khám phá ngay →
-          </Link>
+          <span className="lm-ticker-badge">MỚI</span>
+          <span className="lm-ticker-text">Viết blog dài bằng AI và đăng hàng loạt Reels</span>
+          <a href="#features" className="lm-ticker-action">Xem tính năng →</a>
         </div>
       </div>
 
-      {/* ── HERO SECTION ── */}
+      {/* ── PHẦN MỞ ĐẦU ── */}
       <section className="lm-hero">
         <div className="lm-hero-content">
           <h1 className="lm-hero-title">
-            Tự động hoá Fanpage <span className="lm-hero-gradient">Đa Kênh</span>
+            Quản lý Fanpage và Instagram <span className="lm-hero-gradient">trên một màn hình</span>
           </h1>
 
           <p className="lm-hero-desc">
-            Vận hành đa Fanpage 24/7 · Sáng tạo nội dung với AI LPU · Lên lịch tự động chuẩn Meta Graph API v22.0.
+            Lên lịch bài đăng, trả lời tin nhắn và bình luận, viết nội dung bằng AI. Kết nối bằng đăng nhập
+            Facebook chính thức – Tool Social không bao giờ hỏi mật khẩu của bạn.
           </p>
 
           <div className="lm-hero-actions">
             {user ? (
-              <>
-                <Link href="/dashboard" className="lm-btn lm-btn-lg lm-btn-primary">
-                  Vào Workspace làm việc <ArrowRight size={17} />
-                </Link>
-                <Link href="/ai-studio" className="lm-btn lm-btn-lg lm-btn-secondary">
-                  <Sparkles size={16} /> AI Studio LPU
-                </Link>
-              </>
+              <Link href="/dashboard" className="lm-btn lm-btn-lg lm-btn-primary">
+                Vào Workspace <ArrowRight size={17} />
+              </Link>
             ) : (
-              <>
-                <Link href="/login" className="lm-btn lm-btn-lg lm-btn-primary">
-                  Bắt đầu sử dụng ngay <ArrowRight size={17} />
-                </Link>
-                <Link href="/login" className="lm-btn lm-btn-lg lm-btn-secondary">
-                  Đăng nhập Facebook
-                </Link>
-              </>
+              <Link href={startHref} className="lm-btn lm-btn-lg lm-btn-primary">
+                {startLabel} <ArrowRight size={17} />
+              </Link>
             )}
+            <a href="#how" className="lm-btn lm-btn-lg lm-btn-secondary">Xem cách hoạt động</a>
           </div>
 
           <div className="lm-hero-trust">
-            <div className="lm-trust-item"><CheckCircle2 size={14} color="#059669" /> Miễn phí sử dụng</div>
-            <div className="lm-trust-item"><CheckCircle2 size={14} color="#059669" /> Mã hoá AES-256 an toàn</div>
-            <div className="lm-trust-item"><CheckCircle2 size={14} color="#059669" /> Chạy ngầm 24/7 với BullMQ</div>
+            <div className="lm-trust-item"><CheckCircle2 size={14} color="#059669" /> Đăng nhập Facebook chính thức</div>
+            <div className="lm-trust-item"><CheckCircle2 size={14} color="#059669" /> Token được mã hóa</div>
+            <div className="lm-trust-item"><CheckCircle2 size={14} color="#059669" /> Xóa dữ liệu bất cứ lúc nào</div>
           </div>
         </div>
 
-        {/* ── HERO VISUAL SHOWCASE (CLEAN PREMIUM MAC WINDOW) ── */}
-        <div className="lm-hero-preview" id="showcase">
+        {/* Minh họa giao diện Lịch đăng (dựng bằng HTML, không phải số liệu thật) */}
+        <div className="lm-hero-preview">
           <div className="lm-preview-window">
             <div className="lm-preview-topbar">
               <div className="lm-window-dots">
@@ -280,65 +292,65 @@ export default function LandingPage() {
                 <span className="dot yellow" />
                 <span className="dot green" />
               </div>
-
-              <div className="lm-window-status">
-                <span className="lm-pulse-dot" /> Trực tuyến 24/7
-              </div>
+              <div className="lm-window-status">Lịch đăng tuần này</div>
             </div>
-
-            {/* Inner Dashboard Real Visual Screenshot with Clean Transition */}
-            <div className="lm-preview-media-wrap">
-              <img
-                key={showcaseTabs[activeTab].id}
-                src={showcaseTabs[activeTab].img}
-                alt={showcaseTabs[activeTab].label}
-                className="lm-preview-img lm-fade-in"
-              />
+            <div className="lm-mock">
+              <div className="lm-mock-head">
+                <span className="lm-mock-page">Fanpage của bạn</span>
+                <span className="lm-mock-chip"><Clock size={12} /> Giờ Việt Nam</span>
+              </div>
+              <ul className="lm-mock-list">
+                {PREVIEW_ROWS.map((row) => (
+                  <li key={row.time + row.day} className="lm-mock-row">
+                    <div className="lm-mock-time"><strong>{row.time}</strong><span>{row.day}</span></div>
+                    <div className="lm-mock-body">
+                      <span className="lm-mock-type">{row.type}</span>
+                      <span className="lm-mock-line" />
+                      <span className="lm-mock-line short" />
+                    </div>
+                    <span className={`lm-mock-status ${row.tone}`}>{row.status}</span>
+                  </li>
+                ))}
+              </ul>
+              <div className="lm-mock-note">Ảnh minh họa giao diện</div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* ── STATS NUMBERS BAR ── */}
-      <section className="lm-stats-section">
-        <div className="lm-stats-grid">
-          {stats.map((s, idx) => (
-            <div key={idx} className="lm-stat-item">
-              <div className="lm-stat-value">{s.value}</div>
-              <div className="lm-stat-label">{s.label}</div>
-              <div className="lm-stat-desc">{s.desc}</div>
-            </div>
+      {/* ── ĐỊNH DẠNG HỖ TRỢ ── */}
+      <section className="lm-stats-section" aria-label="Định dạng hỗ trợ">
+        <ul className="lm-formats">
+          {FORMATS.map((format) => (
+            <li key={format}><CheckCircle2 size={15} /> {format}</li>
           ))}
-        </div>
+        </ul>
       </section>
 
-      {/* ── CORE PILLARS & FEATURES (BENTO CARDS KÈM ẢNH THỰC TẾ) ── */}
+      {/* ── TÍNH NĂNG ── */}
       <section className="lm-features-section" id="features">
         <div className="lm-section-head">
-          <span className="lm-section-pill"><Layers size={13} /> Module Tính Năng</span>
-          <h2 className="lm-section-title">Giải pháp hình ảnh & tự động hoá toàn diện</h2>
-          <p className="lm-section-desc">
-            Không còn thao tác thủ công rườm rà. Tất cả công cụ được trực quan hoá sống động.
-          </p>
+          <span className="lm-section-pill"><Layers size={13} /> Tính năng</span>
+          <h2 className="lm-section-title">Mọi việc của Fanpage ở một chỗ</h2>
+          <p className="lm-section-desc">Bớt việc đăng bài thủ công mỗi ngày. Kết nối nhiều Fanpage bằng một lần đăng nhập Facebook.</p>
         </div>
 
-        <div className="lm-features-grid">
-          {features.map((f, idx) => (
-            <div key={idx} className="lm-feature-card">
-              <div className="lm-feature-media">
-                <img src={f.img} alt={f.title} className="lm-feature-img" />
-                <span className="lm-feature-tag" style={{ color: f.color }}>{f.tag}</span>
-              </div>
+        <div className="lm-features-grid lm-features-grid--3">
+          {FEATURES.map(({ icon: Icon, color, title, desc, bullets, link }) => (
+            <div key={title} className="lm-feature-card">
               <div className="lm-feature-body">
-                <h3 className="lm-feature-title">{f.title}</h3>
-                <p className="lm-feature-text">{f.desc}</p>
+                <span className="lm-feature-icon" style={{ color, background: `${color}14` }}>
+                  <Icon size={22} />
+                </span>
+                <h3 className="lm-feature-title">{title}</h3>
+                <p className="lm-feature-text">{desc}</p>
                 <ul className="lm-feature-bullets">
-                  {f.bullets.map((b, bIdx) => (
-                    <li key={bIdx}><Check size={14} /> {b}</li>
+                  {bullets.map((bullet) => (
+                    <li key={bullet}><CheckCircle2 size={14} /> {bullet}</li>
                   ))}
                 </ul>
-                <Link href={f.link} className="lm-card-link">
-                  {f.actionText} →
+                <Link href={user ? link : '/login'} className="lm-card-link">
+                  {user ? 'Mở tính năng' : 'Dùng thử'} →
                 </Link>
               </div>
             </div>
@@ -346,80 +358,134 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* ── WORKFLOW PROCESS (QUY TRÌNH 4 BƯỚC CÓ ẢNH MINH HOẠ) ── */}
-      <section className="lm-workflow-section" id="workflow">
+      {/* ── CÁCH HOẠT ĐỘNG ── */}
+      <section className="lm-workflow-section" id="how">
         <div className="lm-section-head">
-          <span className="lm-section-pill"><Clock size={13} /> Quy Trình Tinh Gọn</span>
-          <h2 className="lm-section-title">Vận hành trực quan trong 4 bước</h2>
-          <p className="lm-section-desc">
-            Tiết kiệm 90% thời gian quản lý Fanpage mỗi ngày với giao diện tối ưu.
-          </p>
+          <span className="lm-section-pill"><Clock size={13} /> Cách hoạt động</span>
+          <h2 className="lm-section-title">Bắt đầu trong 3 bước</h2>
+          <p className="lm-section-desc">Không cần cài đặt phần mềm, chỉ cần trình duyệt và tài khoản Facebook quản lý Fanpage.</p>
         </div>
 
-        <div className="lm-workflow-grid">
-          {workflowSteps.map((wf, idx) => (
-            <div key={idx} className="lm-workflow-card">
-              <div className="lm-wf-media">
-                <img src={wf.img} alt={wf.title} className="lm-wf-img" />
-                <span className="lm-wf-step-num">{wf.step}</span>
-              </div>
-              <div className="lm-wf-body">
-                <span className="lm-wf-tag">{wf.tag}</span>
-                <h4 className="lm-wf-title">{wf.title}</h4>
-                <p className="lm-wf-desc">{wf.desc}</p>
-              </div>
-            </div>
+        <ol className="lm-steps">
+          {STEPS.map((step, index) => (
+            <li key={step.title} className="lm-step">
+              <span className="lm-step-num">{index + 1}</span>
+              <h3 className="lm-wf-title">{step.title}</h3>
+              <p className="lm-wf-desc">{step.desc}</p>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      {/* ── AN TOÀN & QUYỀN RIÊNG TƯ ── */}
+      <section className="lm-workflow-section" id="safety">
+        <div className="lm-section-head">
+          <span className="lm-section-pill"><ShieldCheck size={13} /> An toàn & quyền riêng tư</span>
+          <h2 className="lm-section-title">Dữ liệu của bạn, bạn quyết định</h2>
+        </div>
+        <div className="lm-safety">
+          <ul className="lm-safety-list">
+            {SAFETY.map(({ icon: Icon, text }) => (
+              <li key={text}><Icon size={18} /> <span>{text}</span></li>
+            ))}
+          </ul>
+          <div className="lm-safety-links">
+            <Link href="/privacy">Chính sách quyền riêng tư</Link>
+            <Link href="/data-deletion">Hướng dẫn xóa dữ liệu</Link>
+          </div>
+        </div>
+      </section>
+
+      {/* ── BẢNG GIÁ ── */}
+      <section className="lm-workflow-section" id="pricing">
+        <div className="lm-section-head">
+          <span className="lm-section-pill"><Wallet size={13} /> Bảng giá</span>
+          <h2 className="lm-section-title">Miễn phí trong giai đoạn thử nghiệm</h2>
+          <p className="lm-section-desc">Dùng đầy đủ tính năng trong thời gian Tool Social đang thử nghiệm.</p>
+        </div>
+        <div className="lm-pricing">
+          <div className="lm-plan is-featured">
+            <div className="lm-plan-name">Thử nghiệm</div>
+            <div className="lm-plan-price">0đ</div>
+            <ul className="lm-feature-bullets">
+              {PLAN_FEATURES.map((item) => (
+                <li key={item}><CheckCircle2 size={14} /> {item}</li>
+              ))}
+            </ul>
+            <Link href={user ? '/dashboard' : startHref} className="lm-btn lm-btn-primary">
+              {user ? 'Vào Workspace' : startLabel}
+            </Link>
+          </div>
+          <div className="lm-plan">
+            <div className="lm-plan-name">Doanh nghiệp / Agency</div>
+            <div className="lm-plan-price small">Liên hệ</div>
+            <p className="lm-feature-text">Quản lý nhiều Fanpage cho khách hàng, cần thêm thành viên hoặc hỗ trợ cài đặt riêng trên máy chủ của bạn.</p>
+            <a href="#contact" className="lm-btn lm-btn-outline">Liên hệ đội hỗ trợ</a>
+          </div>
+        </div>
+      </section>
+
+      {/* ── CÂU HỎI THƯỜNG GẶP ── */}
+      <section className="lm-workflow-section" id="faq">
+        <div className="lm-section-head">
+          <span className="lm-section-pill"><LifeBuoy size={13} /> Câu hỏi thường gặp</span>
+          <h2 className="lm-section-title">Câu hỏi thường gặp</h2>
+        </div>
+        <div className="lm-faq">
+          {FAQ.map((item) => (
+            <details key={item.q} className="lm-faq-item">
+              <summary>{item.q} <ChevronDown size={16} aria-hidden="true" /></summary>
+              <p>{item.a}</p>
+            </details>
           ))}
         </div>
       </section>
 
-      {/* ── OFFICIAL CONTACT CHANNELS (KÊNH HỖ TRỢ TRỰC TIẾP) ── */}
+      {/* ── LIÊN HỆ (lấy từ PUBLIC_SUPPORT_* trên server) ── */}
       <section className="lm-contact-section" id="contact">
         <div className="lm-section-head">
-          <span className="lm-section-pill"><Globe2 size={13} /> Hỗ Trợ Kỹ Thuật 24/7</span>
-          <h2 className="lm-section-title">Kênh liên hệ chính thức</h2>
+          <span className="lm-section-pill"><MessageCircle size={13} /> Liên hệ</span>
+          <h2 className="lm-section-title">Liên hệ đội hỗ trợ Tool Social</h2>
           <p className="lm-section-desc">
-            Cần giải đáp thắc mắc, yêu cầu tính năng mới hoặc hỗ trợ cài đặt? Kết nối với tác giả qua các kênh bên dưới.
+            Cần hỗ trợ kết nối Fanpage hoặc góp ý tính năng? Gửi cho chúng tôi qua các kênh dưới đây.
+            {site.supportHours ? <> Giờ hỗ trợ: <strong>{site.supportHours}</strong>.</> : null}
           </p>
         </div>
 
-        <div className="lm-contact-grid">
-          {contacts.map((c, idx) => {
-            const Icon = c.icon;
-            return (
-              <a
-                key={idx}
-                href={c.url}
-                target="_blank"
-                rel="noreferrer"
-                className="lm-contact-card"
-              >
-                <div className="lm-contact-media-banner">
-                  <img src={c.img} alt={c.name} className="lm-contact-media-img" />
-                  <div className="lm-contact-icon-badge" style={{ color: c.color }}>
-                    <Icon size={18} />
-                  </div>
-                </div>
+        {contacts.length > 0 ? (
+          <div className="lm-contact-grid lm-contact-grid--compact">
+            {contacts.map(({ icon: Icon, color, name, handle, href, action }) => (
+              <a key={name} href={href} target={href.startsWith('mailto:') ? undefined : '_blank'} rel="noreferrer" className="lm-contact-card">
                 <div className="lm-contact-body">
-                  <div className="lm-contact-name">{c.name}</div>
-                  <div className="lm-contact-handle">{c.handle}</div>
-                  <div className="lm-contact-action">{c.action} →</div>
+                  <span className="lm-feature-icon" style={{ color, background: `${color}14` }}><Icon size={20} /></span>
+                  <div className="lm-contact-name">{name}</div>
+                  <div className="lm-contact-handle" translate="no">{handle}</div>
+                  <div className="lm-contact-action">{action} →</div>
                 </div>
               </a>
-            );
-          })}
-        </div>
+            ))}
+          </div>
+        ) : (
+          <p className="lm-contact-empty">
+            Thông tin liên hệ có trong <Link href="/privacy">Chính sách quyền riêng tư</Link>.
+          </p>
+        )}
       </section>
 
-      {/* ── FOOTER ── */}
+      {/* ── CHÂN TRANG ── */}
       <footer className="lm-footer">
         <div className="lm-footer-inner">
           <div className="lm-footer-brand">
-            <strong>Em Quang Tool Face</strong> — Hệ thống quản lý & lên lịch bài Fanpage tự động 2026.
+            <strong translate="no">Tool Social</strong> – công cụ lên lịch và quản lý Fanpage.
+            {site.operatorName ? <> Vận hành bởi <span translate="no">{site.operatorName}</span>.</> : null}
           </div>
-          <div className="lm-footer-copy">
-            Thiết kế theo triết lý Tinh Gọn, Sang Trọng và Bền Bỉ.
-          </div>
+          <nav className="lm-footer-links" aria-label="Chính sách">
+            <Link href="/privacy">Chính sách quyền riêng tư</Link>
+            <Link href="/terms">Điều khoản sử dụng</Link>
+            <Link href="/data-deletion">Xóa dữ liệu</Link>
+            <a href="#contact">Liên hệ</a>
+            <span className="lm-footer-copy">© 2026</span>
+          </nav>
         </div>
       </footer>
     </div>

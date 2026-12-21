@@ -324,7 +324,9 @@ const COLUMN_MIGRATIONS = {
     force_review: 'INTEGER NOT NULL DEFAULT 0',
     // Knowledge Base (KbFactsService): khách hàng + facts đã dùng trong bài
     customer_id: 'TEXT',
-    used_fact_ids: 'TEXT'
+    used_fact_ids: 'TEXT',
+    // Duyệt bài AI ngành nhạy cảm: lý do giữ lại / ghi chú khi duyệt hoặc từ chối
+    review_note: 'TEXT'
   },
   AiGeneratedDrafts: {
     topic_key: 'TEXT',

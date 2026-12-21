@@ -138,6 +138,8 @@ function buildThreadItems(messages) {
 
 export default function InboxPage() {
   const [pages, setPages] = useState([]);
+  // (L13) Chưa tải xong lần đầu thì không hiện "Tất cả Fanpage (0)" như thể chưa có Page nào
+  const [pagesLoaded, setPagesLoaded] = useState(false);
   const [conversations, setConversations] = useState([]);
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState('');
@@ -198,6 +200,7 @@ export default function InboxPage() {
       const res = await messengerApi.conversations({ pageId: pageFilter, platform: platformFilter, filter: readFilter, search, sync });
       setConversations(res.conversations || []);
       setPages(res.pages || []);
+      setPagesLoaded(true);
       autoSyncRef.current = res.autoSync || null;
       setAutoSync(res.autoSync || null);
       setListError('');
@@ -521,7 +524,7 @@ export default function InboxPage() {
             <aside className="panel inbox-list">
               <div className="inbox-list-head">
                 <select className="field" value={pageFilter} onChange={(e) => { setPageFilter(e.target.value); }} aria-label="Lọc theo Fanpage">
-                  <option value="all">Tất cả Fanpage ({pages.length})</option>
+                  <option value="all">{pagesLoaded ? `Tất cả Fanpage (${pages.length})` : 'Tất cả Fanpage'}</option>
                   {pages.map((page) => <option key={page.id} value={page.id}>{page.name}</option>)}
                 </select>
                 <div className="inbox-search">

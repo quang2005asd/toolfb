@@ -43,6 +43,7 @@ const {
   evaluateContentSafetyAsync,
   handleContentMutation
 } = require('./PostStateMachine');
+const { GROUNDING_RULES, guardAiText, describeGuard } = require('./AiContentGuard');
 // Phần riêng của AI Studio (KB-facts, bộ kiểm duyệt theo ngành): nạp khi cần — thiếu file hoặc lỗi
 // thì bộ tạo bài chung vẫn chạy như trước (không facts, không kiểm duyệt ngành), máy chủ không sập
 const optionalModules = new Map();
@@ -234,58 +235,55 @@ const CORE_SYSTEM_PROMPT = `Bạn là Giám đốc Sáng tạo Nội dung (Creat
 
 ## 2. QUY TẮC ĐỊNH DẠNG BẮT BUỘC CHO FACEBOOK:
 - TUYỆT ĐỐI KHÔNG DÙNG DẤU SAO (*) HOẶC CÚ PHÁP MARKDOWN NHƯ **in đậm**, *in nghiêng*, ***chữ*** HOẶC DẤU * GẠCH ĐẦU DÒNG. (Facebook KHÔNG hỗ trợ Markdown, dấu sao sẽ biến thành ký tự rác làm xấu bài viết).
-- Nhấn mạnh bằng cách: Dùng IN HOA TỰ NHIÊN cho các từ khóa đắt giá, hoặc đặt trong ngoặc vuông [ƯU ĐÃI ĐỘC QUYỀN], [CAM KẾT CHÍNH HÃNG].
+- Nhấn mạnh bằng emoji nhẹ hoặc đặt cụm từ trong ngoặc vuông, ví dụ [Ưu đãi tuần này]. KHÔNG viết HOA cả câu hay cả đoạn; chỉ được viết hoa tối đa 1–2 từ cần nhấn mạnh.
 - Dùng dấu gạch ngang (-) hoặc icon nhẹ nhàng đầu dòng khi liệt kê tính năng.
 - Lời kêu gọi hành động (Call To Action - CTA) tự nhiên, rõ ràng ở cuối bài: Mời bình luận chia sẻ quan điểm, kinh nghiệm hoặc nhắn tin trao đổi bình thường.
 
-## 3. CÁC BỘ VÍ DỤ MẪU MỰC HUẤN LUYỆN (FEW-SHOT TRAINING EXAMPLES):
+## 3. CÁC BỘ VÍ DỤ MẪU (CHỈ HỌC CẤU TRÚC VÀ GIỌNG VĂN — KHÔNG CHÉP CHI TIẾT):
+Mọi chỗ trong ngoặc vuông [ ... ] là thông tin người dùng phải tự cung cấp. Khi viết bài thật: có thông tin trong facts / yêu cầu thì điền đúng thông tin đó, KHÔNG có thì GIỮ NGUYÊN chỗ trống [ ... ], tuyệt đối không tự nghĩ ra.
 
 ### Ví dụ 1: Bài Bán Hàng Trực Tiếp (Direct Response Sales)
-TIÊU ĐỀ: Đừng để chiếc áo sơ mi nhăn nhúm làm mất điểm trong mắt đối tác!
+TIÊU ĐỀ: Áo sơ mi đi gặp khách mà nhăn nhúm thì mất điểm lắm
 NỘI DUNG:
-Đi gặp khách hàng quan trọng mà áo sơ mi vừa mặc 15 phút đã nhăn nhúm khắp tay áo thì tự tin thế nào được?
+Đi gặp khách hàng quan trọng mà áo sơ mi vừa mặc 15 phút đã nhăn khắp tay áo thì tự tin thế nào được?
 
-Đó là lý do chiếc sơ mi Nano Spun này ra đời - cứu cánh cho các anh em công sở bận rộn:
+Mẫu sơ mi [tên sản phẩm] của shop được làm cho anh em công sở bận rộn:
 
-- Chất vải dệt công nghệ Nano chống nhăn tự nhiên, giặt máy xong phơi lên là thẳng thớm, không cần là ủi tốn thời gian.
-- Kháng khuẩn, thoáng khí vượt trội, dù làm việc cả ngày ngoài trời vẫn mát rượi, không lo ám mùi mồ hôi.
-- Form dáng Regular Fit chuẩn quý ông Việt, tôn dáng và che khuyết điểm vòng 2 cực khéo.
+- Chất liệu [chất liệu vải], [đặc điểm chất liệu theo thông tin shop cung cấp].
+- Form [kiểu form], dễ phối với quần âu lẫn quần kaki.
+- Size [các size đang có].
 
-[ƯU ĐÃI ĐẶC BIỆT TUẦN NÀY]
-Tặng ngay voucher freeship toàn quốc cho 50 đơn hàng đầu tiên hôm nay.
+[Ưu đãi tuần này]: [nội dung ưu đãi và thời gian áp dụng].
 
-Anh em chỉ cần để lại bình luận [Chiều cao + Cân nặng] hoặc nhắn tin cho shop để nhận tư vấn size chuẩn xác nhất nhé!
+Anh em để lại bình luận chiều cao + cân nặng hoặc nhắn tin cho shop để được tư vấn size nhé!
 
-### Ví dụ 2: Bài Kể Chuyện Khách Hàng (Storytelling & Case Study)
-TIÊU ĐỀ: Câu chuyện của chị Lan sau 3 tháng tìm lại làn da khỏe khoắn
+### Ví dụ 2: Bài Chia Sẻ Kiến Thức (Educational)
+TIÊU ĐỀ: 3 thói quen nhỏ giúp chăm sóc làn da nhạy cảm
 NỘI DUNG:
-Hôm qua chị Lan ghé lại shop với nụ cười tươi rói làm cả team vui lây: "Em ơi, trộm vía đợt này bạn bè ai cũng khen da chị sáng mịn hẳn ra, tự tin để mặt mộc đi làm luôn rồi!"
+Da nhạy cảm thường dễ ửng đỏ mỗi khi đổi sản phẩm hay thay đổi thời tiết.
 
-Nhớ lại 3 tháng trước, chị nhắn cho shop trong tâm trạng stress cùng cực vì dùng mỹ phẩm trôi nổi khiến da kích ứng, ửng đỏ khắp hai bên má.
+Vài thói quen đơn giản có thể giúp da dễ chịu hơn:
+- Tối giản các bước skincare, ưu tiên sản phẩm dịu nhẹ.
+- Chống nắng mỗi ngày, kể cả khi ở trong nhà.
+- Thử sản phẩm mới trên một vùng da nhỏ trước khi dùng toàn mặt.
 
-Hành trình phục hồi làn da không cần những bước quá cầu kỳ, chỉ cần đúng và đủ:
-- Tối giản chu trình skincare, tập trung phục hồi hàng rào bảo vệ da với B5 và Ceramide.
-- Chống nắng phổ rộng bảo vệ da mỗi ngày.
-- Uống đủ nước và ngủ trước 23h.
+Nếu da đang có vấn đề kéo dài, bạn nên hỏi ý kiến bác sĩ da liễu. Hiệu quả có thể khác nhau tùy cơ địa mỗi người.
 
-Chăm sóc da là một hành trình kiên trì yêu thương bản thân. Nếu da bạn đang gặp vấn đề nhạy cảm, đừng ngần ngại nhắn tin cho shop để cùng tìm ra giải pháp phù hợp nhất nhé!
+Bạn đang chăm da theo cách nào? Chia sẻ dưới bình luận để mọi người cùng tham khảo nhé!
 
-### Ví dụ 4: Bài Flash Sale / Xả Kho Tạo Khan Hiếm (FOMO Sales)
-TIÊU ĐỀ: [XẢ KHO GIỜ VÀNG] Cơ hội duy nhất trong năm - Giảm đến 50%
+### Ví dụ 3: Bài Khuyến Mãi (chỉ viết khi người dùng cung cấp ưu đãi thật)
+TIÊU ĐỀ: [Tên chương trình] — ưu đãi cho bộ sưu tập mùa hè
 NỘI DUNG:
-Chỉ còn đúng 20 bộ cuối cùng tại kho trước khi chuyển sang lô hàng mới!
+Bộ sưu tập mùa hè của shop đang có ưu đãi:
+- Giá: [giá gốc] → [giá ưu đãi].
+- Quà tặng: [quà tặng kèm, nếu có].
+- Thời gian áp dụng: [thời gian].
 
-Toàn bộ bộ sưu tập mùa hè chính thức bước vào đợt Flash Sale sâu nhất năm:
-- Giá gốc 450.000đ nay chỉ còn 229.000đ.
-- Mua từ 2 sản phẩm tặng thêm 1 bình giữ nhiệt cao cấp.
-- Cam kết hàng chính hãng 100%, kiểm tra ưng ý mới thanh toán.
-
-Đồng hồ đếm ngược: Chương trình chỉ áp dụng trong 24 giờ hôm nay hoặc đến khi hết 20 suất cuối cùng.
-
-Nhắn tin ngay cho shop hoặc bình luận [MUA NGAY] để giữ quà tặng trước khi cháy hàng!
+Kiểm tra hàng trước khi thanh toán. Nhắn tin cho shop hoặc bình luận "Tư vấn" để được hỗ trợ nhé!
 
 ## 4. QUY TẮC AN TOÀN CHÍNH SÁCH META:
 - Tuyệt đối không dùng từ ngữ cấm (hàng fake, cam kết 100% khỏi bệnh, số đề cờ bạc, chất kích thích...).
+- Không tạo khan hiếm giả (số lượng còn lại, số đơn đầu, đồng hồ đếm ngược) và không bịa lời khen / câu chuyện khách hàng khi người dùng không cung cấp.
 - Bài viết phải vượt qua bộ lọc kiểm duyệt an toàn Meta Community Standards.
 
 ## 5. YÊU CẦU ĐẦU RA:
@@ -295,8 +293,8 @@ const CONTENT_TYPE_GUIDES = {
   auto: `CHIẾN LƯỢC NỘI DUNG: ĐA DẠNG HÓA GÓC NHÌN BÁN HÀNG & MARKETING.
 Tự động phối hợp các góc chốt đơn khác nhau giữa các bài:
 - Bài bán hàng trực tiếp (nêu vấn đề -> giải pháp -> ưu đãi -> CTA)
-- Bài kể chuyện khách hàng / Case study cảm xúc (Before & After)
-- Bài xả kho, flash sale, tạo khan hiếm (FOMO quà tặng giới hạn)
+- Bài kể chuyện thương hiệu / người làm sản phẩm (chỉ dùng câu chuyện người dùng cung cấp)
+- Bài khuyến mãi (chỉ khi người dùng cung cấp ưu đãi thật; không có thì để chỗ trống [ưu đãi])
 - Bài xử lý từ chối và cam kết bảo hành uy tín
 - Bài minigame / câu hỏi gợi mở kéo tương tác`,
 
@@ -305,34 +303,34 @@ Tự động phối hợp các góc chốt đơn khác nhau giữa các bài:
 - Nêu 3 điểm khác biệt vượt trội (USP) của sản phẩm.
 - CTA dứt khoát: Nhắn tin ngay để chốt giá tốt.`,
 
-  promo: `CHIẾN LƯỢC: XẢ KHO & FLASH SALE (FOMO SALES).
-- Tạo cảm giác gấp gáp, khan hiếm: Giới hạn số lượng (chỉ còn X suất) hoặc thời gian (hôm nay).
-- Nhấn mạnh ưu đãi: Mua 1 tặng 1, giảm sâu, voucher kèm freeship.
-- Thúc giục khách hành động ngay.`,
+  promo: `CHIẾN LƯỢC: KHUYẾN MÃI.
+- Nêu rõ ưu đãi, thời gian áp dụng và số lượng ĐÚNG như người dùng cung cấp; thiếu thì để chỗ trống [ưu đãi], [thời gian áp dụng].
+- Không tự đặt ra số lượng còn lại, số đơn đầu tiên hay đồng hồ đếm ngược.
+- Lời kêu gọi rõ ràng, lịch sự.`,
 
-  storytelling: `CHIẾN LƯỢC: KỂ CHUYỆN KHÁCH HÀNG & CASE STUDY.
-- Kể câu chuyện chân thực về khách hàng trước và sau khi sử dụng sản phẩm.
-- Hoặc câu chuyện tâm huyết của người làm sản phẩm.
+  storytelling: `CHIẾN LƯỢC: KỂ CHUYỆN.
+- Chỉ kể câu chuyện khách hàng khi người dùng cung cấp câu chuyện thật (có sự đồng ý của khách); không có thì kể câu chuyện người làm sản phẩm hoặc một tình huống đời thường KHÔNG gắn tên người thật.
+- Không đặt tên khách hàng, không trích lời khen do AI tự nghĩ ra.
 - Xây dựng niềm tin tự nhiên, dẫn dắt khách tự muốn sở hữu.`,
 
   objection: `CHIẾN LƯỢC: XỬ LÝ TỪ CHỐI & TƯ VẤN CHUYÊN SÂU.
 - Đập tan lo ngại của người mua: Giá đắt không? Bền không? Không vừa có đổi không?
-- Cam kết vàng: Kiểm tra hàng trước khi thanh toán, đổi trả 1-1 miễn phí.`,
+- Chính sách đổi trả / bảo hành: chỉ nêu đúng chính sách người dùng cung cấp, thiếu thì để chỗ trống [chính sách đổi trả].`,
 
   engagement: `CHIẾN LƯỢC: MINIGAME & TƯƠNG TÁC BÃO COMMENT.
-- Minigame đơn giản: Đoán số, ghép hình, bình luận nhận voucher giảm giá.
+- Minigame đơn giản: Đoán số, ghép hình, câu hỏi gợi mở (phần thưởng chỉ ghi khi người dùng cung cấp, không có thì để [phần thưởng]).
 - Kéo tương tác tự nhiên cho Fanpage để tăng điểm hiển thị thuật toán Facebook.`,
 
   review: `CHIẾN LƯỢC: REVIEW & ĐẬP HỘP SẢN PHẨM KHÁCH QUAN.
 - Trải nghiệm thực tế: Chất liệu, cảm giác sử dụng, ưu điểm nổi trội.
-- Nhận xét công tâm tạo sự tin cậy tuyệt đối.`
+- Nhận xét công tâm, nêu cả điểm cần lưu ý.`
 };
 
 const TONE_GUIDES = {
-  persuasive: 'Giọng văn: Thuyết phục, tâm lý bán hàng đỉnh cao, thôi miên tự nhiên không gượng ép.',
+  persuasive: 'Giọng văn: Thuyết phục, tự nhiên, không gượng ép.',
   friendly: 'Giọng văn: Thân thiện, gần gũi như người bạn thân tư vấn nhiệt tình.',
   expert: 'Giọng văn: Chuyên gia uy tín, am hiểu sâu sắc, tư vấn chuẩn mực khoa học.',
-  urgent: 'Giọng văn: Khẩn cấp, khan hiếm, thôi thúc hành động ngay kẻo lỡ.',
+  urgent: 'Giọng văn: Nhanh, gọn, thôi thúc hành động — nhưng không tạo khan hiếm giả.',
   natural: 'Giọng văn: Đời thường, mộc mạc, chân thực như khách hàng chia sẻ lại.'
 };
 
@@ -505,6 +503,9 @@ ${factsSection}
 ${fixedRuleLine}
 
 ---
+${GROUNDING_RULES}
+
+---
 YÊU CẦU CỤ THỂ:
 - Số lượng bài cần tạo: ĐÚNG ${targetCount} BÀI RIÊNG BIỆT.
 ${layer3Constraints}
@@ -551,9 +552,18 @@ ${layer3Constraints}
   const batchId = generateBatchId();
   const savedDrafts = [];
 
+  // Nguồn thông tin thật người dùng đã đưa: SĐT / website / mã giảm giá không có ở đây là AI tự đặt ra
+  const guardSource = [prompt, providedFacts, newsContext].filter(Boolean).join('\n');
+
   for (const post of postsArray) {
-    const cleanTitle = cleanFacebookContent(post.title || prompt.slice(0, 50));
-    const cleanContent = cleanFacebookContent(post.content || '');
+    const titleGuard = guardAiText(cleanFacebookContent(post.title || prompt.slice(0, 50)), guardSource);
+    const contentGuard = guardAiText(cleanFacebookContent(post.content || ''), guardSource);
+    const cleanTitle = titleGuard.text;
+    const cleanContent = contentGuard.text;
+    const guardResult = {
+      replaced: [...titleGuard.replaced, ...contentGuard.replaced],
+      warnings: [...titleGuard.warnings, ...contentGuard.warnings]
+    };
     const hashtagsArray = Array.isArray(post.hashtags) ? post.hashtags : [];
 
     // Chạy bộ lọc an toàn chính sách Meta (Safety Check Engine - Hợp bằng OR từ khóa + AI)
@@ -600,6 +610,14 @@ ${layer3Constraints}
     if (assignedState !== POST_STATES.BLOCKED && forceReview) {
       assignedState = POST_STATES.PENDING_REVIEW;
       safetyNotes = `[${POST_STATES.PENDING_REVIEW}] Ngành nhạy cảm (${pack.display_name}) thuộc Topic Pack '${pack.topic_key}' đang ở trạng thái DRAFT - Bắt buộc chờ quản trị viên phê duyệt. (${safetyResult.notes})`;
+    }
+
+    if (guardResult.replaced.length || guardResult.warnings.length) {
+      safetyNotes += ` [KIỂM TRA THÔNG TIN: ${describeGuard(guardResult)}]`;
+      // Nghi bịa khan hiếm / hiệu quả / lời khen khách -> người có quyền phải duyệt trước khi đăng
+      if (guardResult.warnings.length && assignedState !== POST_STATES.BLOCKED) {
+        assignedState = POST_STATES.PENDING_REVIEW;
+      }
     }
 
     if (hasMissingFacts) {
@@ -681,6 +699,7 @@ Nội dung cũ: ${draft.content.slice(0, 400)}
 
 QUY TẮC BẮT BUỘC:
 - Viết lại nội dung HOÀN TOÀN MỚI với góc nhìn lôi cuốn hơn.
+- Giữ nguyên mọi thông tin thật có trong nội dung cũ (giá, SĐT, ưu đãi); không thêm thông tin mới mà nội dung cũ không có.
 - TUYỆT ĐỐI KHÔNG DÙNG DẤU SAO (*) HOẶC MARKDOWN NHƯ **in đậm**.
 - Trả về JSON duy nhất:
 {
@@ -692,7 +711,7 @@ QUY TẮC BẮT BUỘC:
 
   const { content: rawReply } = await callAiChat({
     messages: [
-      { role: 'system', content: CORE_SYSTEM_PROMPT },
+      { role: 'system', content: `${CORE_SYSTEM_PROMPT}\n\n---\n${GROUNDING_RULES}` },
       { role: 'user', content: regenPrompt }
     ],
     temperature: 0.85,
@@ -707,13 +726,29 @@ QUY TẮC BẮT BUỘC:
     throw new Error('AI trả về định dạng chưa khớp JSON (GENERATION_FAILED). Vui lòng bấm thử lại.');
   }
 
-  const cleanTitle = cleanFacebookContent(parsed.title || draft.title);
-  const cleanContent = cleanFacebookContent(parsed.content || draft.content);
+  // Nguồn thật = yêu cầu gốc + nội dung cũ (đã được người dùng xem); thông tin ngoài nguồn này là AI tự thêm
+  const guardSource = [draft.original_prompt, draft.topic, draft.title, draft.content].filter(Boolean).join('\n');
+  const titleGuard = guardAiText(cleanFacebookContent(parsed.title || draft.title), guardSource);
+  const contentGuard = guardAiText(cleanFacebookContent(parsed.content || draft.content), guardSource);
+  const cleanTitle = titleGuard.text;
+  const cleanContent = contentGuard.text;
+  const guardResult = {
+    replaced: [...titleGuard.replaced, ...contentGuard.replaced],
+    warnings: [...titleGuard.warnings, ...contentGuard.warnings]
+  };
   const hashtagsArray = Array.isArray(parsed.hashtags) ? parsed.hashtags : JSON.parse(draft.hashtags || '[]');
 
   // Chạy lại kiểm tra an toàn chính sách (Hợp bằng OR từ khóa + AI)
   const safetyResult = await evaluateContentSafetyAsync(cleanTitle, cleanContent, draft.topic_key || draft.title);
-  const safetyNotes = `[${safetyResult.state}] Điểm an toàn: ${safetyResult.score}/100. ${safetyResult.notes}`;
+  let nextState = safetyResult.state;
+  let safetyNotes = `[${safetyResult.state}] Điểm an toàn: ${safetyResult.score}/100. ${safetyResult.notes}`;
+  if (guardResult.replaced.length || guardResult.warnings.length) {
+    safetyNotes += ` [KIỂM TRA THÔNG TIN: ${describeGuard(guardResult)}]`;
+  }
+  // Viết lại không được gỡ cờ bắt buộc duyệt (ngành nhạy cảm) hay bỏ qua cảnh báo nghi bịa thông tin
+  if (nextState !== POST_STATES.BLOCKED && (draft.force_review || guardResult.warnings.length)) {
+    nextState = POST_STATES.PENDING_REVIEW;
+  }
 
   const updated = await pool.request()
     .input('id', sql.Int, draftId)
@@ -722,7 +757,7 @@ QUY TẮC BẮT BUỘC:
     .input('content', sql.NVarChar(sql.MAX), cleanContent)
     .input('hashtags', sql.NVarChar(sql.MAX), JSON.stringify(hashtagsArray))
     .input('suggested_time', sql.VarChar(10), String(parsed.suggestedTime || draft.suggested_time || '09:00').slice(0, 10))
-    .input('status', sql.VarChar(50), safetyResult.state)
+    .input('status', sql.VarChar(50), nextState)
     .input('safety_notes', sql.NVarChar(sql.MAX), safetyNotes)
     .query(`
       UPDATE dbo.AiGeneratedDrafts
@@ -961,25 +996,30 @@ async function deleteBatch(userId, batchId) {
   return result.rowsAffected[0];
 }
 
-// ═══ SINH BÌNH LUẬN SEEDING ═══
+// ═══ BÌNH LUẬN BỔ SUNG CỦA CHÍNH PAGE ═══
+// (L29) Trước đây gọi là "bình luận seeding" và đóng vai khách hàng; nay chỉ viết bình luận do chính Fanpage đăng
+// để bổ sung thông tin (cách đặt hàng, giải đáp thường gặp) — không giả làm khách, không bịa lời khen.
+// Tên hàm giữ nguyên để không đổi API.
 async function generateSeedingComments({ postContent, count = 3, tone = 'tự nhiên, thân thiện' }) {
-  const targetCount = Math.min(10, Math.max(1, Number(count) || 3));
-  const prompt = `Viết ${targetCount} bình luận seeding Facebook đa dạng cho bài đăng sau:
-Nội dung bài viết: "${(postContent || '').slice(0, 500)}"
+  const targetCount = Math.min(5, Math.max(1, Number(count) || 3));
+  const source = String(postContent || '').slice(0, 1500);
+  const prompt = `Viết ${targetCount} bình luận do CHÍNH FANPAGE đăng dưới bài viết sau để bổ sung thông tin cho người đọc:
+Nội dung bài viết: "${source}"
 Giọng văn: ${tone}
 
 Yêu cầu:
-- Tự nhiên như người dùng thật (hỏi giá, hỏi tư vấn, khen ngợi, xin thông tin).
-- Tuyệt đối không giống bot robot, ngắt câu đời thường.
+- Mỗi bình luận là lời của Page (xưng "shop", "Page" hoặc "mình"), ví dụ: tóm tắt cách đặt hàng / liên hệ, giải đáp một câu hỏi thường gặp, nhắc thông tin quan trọng trong bài.
+- KHÔNG đóng vai khách hàng, KHÔNG viết lời khen hay câu hỏi giả như của người khác, KHÔNG kêu gọi tương tác để "đẩy reach".
+- Chỉ dùng thông tin có trong bài viết. Thiếu thông tin (SĐT, địa chỉ, giá, ưu đãi) thì để chỗ trống trong ngoặc vuông, ví dụ [SĐT shop].
 - Tuyệt đối không dùng dấu sao Markdown (*).
 - Trả về DUY NHẤT một chuỗi JSON hợp lệ: { "comments": ["bình luận 1", "bình luận 2", ...] }`;
 
   const { content: rawReply } = await callAiChat({
     messages: [
-      { role: 'system', content: 'Bạn là chuyên gia marketing mạng xã hội chuyên viết bình luận seeding Facebook tự nhiên.' },
+      { role: 'system', content: `Bạn là người quản trị Fanpage, viết bình luận bổ sung thông tin dưới bài đăng của chính Page.\n\n${GROUNDING_RULES}` },
       { role: 'user', content: prompt }
     ],
-    temperature: 0.8,
+    temperature: 0.6,
     max_tokens: 1000,
     jsonMode: true
   });
@@ -988,7 +1028,12 @@ Yêu cầu:
     const jsonStr = rawReply.trim();
     const match = jsonStr.match(/\{[\s\S]*\}/);
     const parsed = JSON.parse(match ? match[0] : jsonStr);
-    return Array.isArray(parsed?.comments) ? parsed.comments : [];
+    const comments = Array.isArray(parsed?.comments) ? parsed.comments : [];
+    // Chặn SĐT / website / mã giảm giá AI tự thêm vào bình luận
+    return comments
+      .map((comment) => guardAiText(cleanFacebookContent(String(comment || '')), source).text.trim())
+      .filter(Boolean)
+      .slice(0, targetCount);
   } catch {
     return [];
   }
