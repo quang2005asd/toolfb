@@ -26,8 +26,9 @@ function Overview({ pageId }) {
   // Chỉ đếm bình luận của khách: bỏ thao tác quản trị mẫu và bình luận của chính Page
   const customerLogs = logs.filter((l) => !isAdminLog(l) && l.error !== 'page_comment');
   const today = customerLogs.filter((l) => sameDay(l.created_at));
-  const byTemplate = today.filter((l) => l.status === 'done' && l.kind === 'template').length;
-  const byAi = today.filter((l) => l.status === 'done' && l.kind !== 'template').length;
+  const byTemplate = today.filter((l) => l.status === 'done' && !l.replied_by && l.kind === 'template').length;
+  const byAi = today.filter((l) => l.status === 'done' && !l.replied_by && l.kind !== 'template').length;
+  const byOwner = today.filter((l) => l.status === 'done' && l.replied_by).length;
   const skipped = today.filter((l) => l.status === 'skipped').length;
   const attention = today.filter((l) => /^(negative|profanity)_/.test(String(l.error || ''))).length;
   const replied = customerLogs.some((l) => l.status === 'done');
@@ -41,7 +42,7 @@ function Overview({ pageId }) {
   return (
     <>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, marginBottom: 16 }}>
-        {[[byTemplate, 'trả lời bằng mẫu hôm nay'], [byAi, 'trả lời bằng AI hôm nay'], [skipped, 'bình luận được bỏ qua hôm nay'], [attention, 'bình luận tiêu cực cần chủ Page xem']].map(([n, label]) => (
+        {[[byTemplate, 'trả lời bằng mẫu hôm nay'], [byAi, 'trả lời bằng AI hôm nay'], [byOwner, 'bạn tự trả lời hôm nay'], [skipped, 'bình luận được bỏ qua hôm nay'], [attention, 'bình luận tiêu cực cần chủ Page xem']].map(([n, label]) => (
           <section key={label} className="panel" style={{ padding: 16 }}>
             <strong style={{ fontSize: 28, display: 'block', lineHeight: 1.1 }}>{n}</strong>
             <span className="muted">{label}</span>

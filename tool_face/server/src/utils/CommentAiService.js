@@ -158,9 +158,9 @@ async function getCommentPostContext(pageId, value) {
 async function addLog(pageId, f) {
   try {
     const result = await exec(`
-      INSERT INTO dbo.CommentAiLogs (page_id, kind, post_id, comment_id, reply_comment_id, actor_id, actor_name, message, reply, status, error, sentiment, template_id, template_name, post_context_available, created_at)
+      INSERT INTO dbo.CommentAiLogs (page_id, kind, post_id, comment_id, reply_comment_id, actor_id, actor_name, message, reply, status, error, sentiment, template_id, template_name, post_context_available, comment_created_at, created_at)
       OUTPUT INSERTED.id
-      VALUES (@pageId, @kind, @postId, @commentId, @replyCommentId, @actorId, @actorName, @message, @reply, @status, @error, @sentiment, @templateId, @templateName, @postContextAvailable, @now)
+      VALUES (@pageId, @kind, @postId, @commentId, @replyCommentId, @actorId, @actorName, @message, @reply, @status, @error, @sentiment, @templateId, @templateName, @postContextAvailable, @commentCreatedAt, @now)
     `, [
       PAGE(pageId),
       ['kind', sql.VarChar(30), f.kind || 'comment'],
@@ -177,6 +177,7 @@ async function addLog(pageId, f) {
       ['templateId', sql.Int, f.templateId || null],
       ['templateName', sql.NVarChar(120), f.templateName || null],
       ['postContextAvailable', sql.Bit, f.postContextAvailable == null ? null : Boolean(f.postContextAvailable)],
+      ['commentCreatedAt', sql.DateTime2, f.commentCreatedAt || null],
       ['now', sql.DateTime2, new Date()]
     ]);
     return result.recordset[0]?.id ?? null;
@@ -186,15 +187,17 @@ async function addLog(pageId, f) {
   }
 }
 
-// kind / replyCommentId chỉ ghi khi có giá trị (giữ nguyên giá trị cũ nếu không truyền)
+// kind / replyCommentId / repliedBy chỉ ghi khi có giá trị (giữ nguyên giá trị cũ nếu không truyền)
 async function updateLog(id, f) {
   await exec(`
     UPDATE dbo.CommentAiLogs
        SET status=@status, error=@error, reply=@reply, sentiment=@sentiment, template_id=@templateId, template_name=@templateName,
            kind=COALESCE(@kind, kind), reply_comment_id=COALESCE(@replyCommentId, reply_comment_id),
-           post_context_available=COALESCE(@postContextAvailable, post_context_available)
+           post_context_available=COALESCE(@postContextAvailable, post_context_available),
+           replied_by=COALESCE(@repliedBy, replied_by)
      WHERE id=@id
   `, [
+    ['repliedBy', sql.NVarChar(120), f.repliedBy || null],
     ['id', sql.Int, id],
     ['status', sql.VarChar(20), f.status],
     ['error', MAXT(), f.error || null],
@@ -208,15 +211,31 @@ async function updateLog(id, f) {
   ]);
 }
 
+const LOG_COLUMNS = 'id, kind, post_id, comment_id, reply_comment_id, actor_id, actor_name, message, reply, status, error, sentiment, template_id, template_name, replied_by, created_at';
+
+// Dòng đang chờ chủ Page trả lời: kèm thời điểm tool sẽ tự trả lời (auto_reply_at)
+function withAutoReplyAt(rows, delayMinutes) {
+  return rows.map((row) => (row.status === 'waiting' && row.created_at
+    ? { ...row, auto_reply_at: new Date(new Date(row.created_at).getTime() + delayMinutes * 60 * 1000).toISOString() }
+    : row));
+}
+
 async function listLogs(pageId, { group = 'activity', limit = 100 } = {}) {
   const top = Math.min(Math.max(parseInt(limit, 10) || 100, 1), 300);
   const result = await exec(`
-    SELECT TOP ${top} id, kind, post_id, comment_id, reply_comment_id, actor_id, actor_name, message, reply, status, error, sentiment, template_id, template_name, created_at
+    SELECT TOP ${top} ${LOG_COLUMNS}
       FROM dbo.CommentAiLogs
      WHERE page_id = @pageId ${group === 'activity' ? "AND kind <> 'post'" : ''}
      ORDER BY id DESC
   `, [PAGE(pageId)]);
-  return result.recordset;
+  const rows = result.recordset;
+  if (!rows.some((row) => row.status === 'waiting')) return rows;
+  return withAutoReplyAt(rows, (await getPageSettings(pageId)).replyDelayMinutes);
+}
+
+async function getLogRow(pageId, id) {
+  const result = await exec(`SELECT TOP 1 ${LOG_COLUMNS} FROM dbo.CommentAiLogs WHERE id=@id AND page_id=@pageId`, [PAGE(pageId), ['id', sql.Int, Number(id)]]);
+  return result.recordset[0] || null;
 }
 
 const LOG_DELETE_ACTIONS = ['reply', 'hide_comment', 'tool_only'];
@@ -284,6 +303,13 @@ async function deleteLog(pageId, id, action = 'reply', role = 'member') {
     }
   }
 
+  // Xóa dòng đang chờ = không tự trả lời bình luận đó nữa
+  if (log.comment_id) {
+    await exec(`
+      UPDATE dbo.CommentAiProcessedComments SET status='skipped', reason='log_deleted'
+       WHERE page_id=@pageId AND comment_id=@commentId AND status='waiting'
+    `, [PAGE(pageId), ['commentId', sql.VarChar(100), String(log.comment_id)]]);
+  }
   const result = await exec('DELETE FROM dbo.CommentAiLogs WHERE id=@id AND page_id=@pageId', [PAGE(pageId), ['id', sql.Int, id]]);
   return (result.rowsAffected?.[0] || 0) > 0;
 }
@@ -460,6 +486,49 @@ async function activeTemplates(pageId) {
   return result.recordset.map((row) => ({ ...mapTemplate(row), uses: usage.get(Number(row.id)) || 0 }));
 }
 
+// ── Khớp từ khóa ──
+const WORD_CHAR_RE = /[\p{L}\p{M}\p{N}]/u;
+const isWordChar = (ch) => Boolean(ch) && WORD_CHAR_RE.test(ch);
+const lowerNfc = (text) => String(text || '').toLowerCase().normalize('NFC').trim().replace(/\s+/g, ' ');
+const commentWordsOf = (text) => lowerNfc(text).split(/[^\p{L}\p{M}\p{N}]+/u).filter(Boolean);
+// Từ khóa ngắn (≤ 3 chữ / số) phải khớp nguyên từ: "gia" không khớp "giao", "ib" không khớp "ibuprofen"
+const isShortKeyword = (keyword) => keyword.replace(/[^\p{L}\p{N}]/gu, '').length <= 3;
+
+function containsKeyword(normalizedComment, keyword, wholeWord) {
+  const needBefore = wholeWord && isWordChar(keyword[0]);
+  const needAfter = wholeWord && isWordChar(keyword[keyword.length - 1]);
+  for (let from = 0; ;) {
+    const index = normalizedComment.indexOf(keyword, from);
+    if (index < 0) return false;
+    const okBefore = !needBefore || !isWordChar(normalizedComment[index - 1]);
+    const okAfter = !needAfter || !isWordChar(normalizedComment[index + keyword.length]);
+    if (okBefore && okAfter) return true;
+    from = index + 1;
+  }
+}
+
+/**
+ * So một từ khóa với bình luận. Trả về { exact } khi khớp, null khi không.
+ * - Từ khóa chỉ có dấu câu / emoji (".", "👍"): chỉ khớp khi cả bình luận đúng bằng nó.
+ * - Từ khóa ngắn: khớp nguyên từ. Từ khóa dài: khớp một phần như trước.
+ * - Từ khóa một từ CÓ DẤU (vd "giá") và khách gõ có dấu: phải đúng dấu, nên "gia đình" không khớp "giá".
+ *   Khách gõ không dấu ("gia bn") vẫn khớp.
+ */
+function matchKeyword(ctx, rawKeyword) {
+  const keyword = normalizeTemplateText(rawKeyword);
+  if (!keyword) return null;
+  const exact = ctx.normalized === keyword;
+  if (!/[\p{L}\p{N}]/u.test(keyword)) return exact ? { exact } : null;
+  const short = isShortKeyword(keyword);
+  const rawLower = lowerNfc(rawKeyword);
+  const singleWord = /^[\p{L}\p{M}\p{N}]+$/u.test(rawLower);
+  if (singleWord && ctx.hasMarks && normVi(rawLower) !== rawLower) {
+    const ok = ctx.words.some((word) => (short ? word === rawLower : word.includes(rawLower)));
+    return ok ? { exact } : null;
+  }
+  return exact || containsKeyword(ctx.normalized, keyword, short) ? { exact } : null;
+}
+
 /**
  * Chọn mẫu theo từ khóa: khớp nguyên câu > khớp một phần; từ khóa dài hơn được ưu tiên; hòa thì mẫu ít dùng hơn.
  * allowGeneric: không có từ khóa nào khớp thì dùng mẫu không có từ khóa ("mẫu chung"). Chỉ bật ở chế độ
@@ -467,12 +536,15 @@ async function activeTemplates(pageId) {
  */
 function selectMatchingTemplate(comment, templates, { allowGeneric = false } = {}) {
   const normalizedComment = normalizeTemplateText(comment);
+  const raw = lowerNfc(comment);
+  const ctx = { normalized: normalizedComment, words: commentWordsOf(comment), hasMarks: normVi(raw) !== raw };
   const bestByTemplate = new Map();
   for (const template of templates) {
-    for (const keyword of splitTemplateKeywords(template.keywords)) {
-      const exact = normalizedComment === keyword;
-      const punctuationOnly = !/[\p{L}\p{N}]/u.test(keyword);
-      if (exact || (!punctuationOnly && normalizedComment.includes(keyword))) {
+    for (const rawKeyword of String(template.keywords || '').split(/[,\n;]/)) {
+      const keyword = normalizeTemplateText(rawKeyword);
+      const hit = matchKeyword(ctx, rawKeyword);
+      if (hit) {
+        const { exact } = hit;
         const current = bestByTemplate.get(template.id);
         if (!current || Number(exact) > Number(current.exact) ||
             (exact === current.exact && keyword.length > current.keywordLength)) {
@@ -598,7 +670,7 @@ async function generateReply(commentText, settings = {}, templates = [], authorN
       if (rewritten && validateGuidedFacts(content, rewritten, [settings.shop, contactText(pageVars)])) {
         return { ...result, reply: rewritten };
       }
-      return { ...result, reply: content, note: rewritten ? 'AI viết lại làm sai hoặc thiếu thông tin của mẫu, đã gửi nguyên văn mẫu' : 'AI không viết lại được, đã gửi nguyên văn mẫu' };
+      return { ...result, reply: content, note: rewritten ? 'AI viết lại làm sai hoặc thiếu thông tin của mẫu, dùng nguyên văn mẫu' : 'AI không viết lại được, dùng nguyên văn mẫu' };
     }
     const labels = missing.map((item) => VAR_LABELS[item.slice(1, -1).toLowerCase()] || item.slice(1, -1));
     if (!aiOn) {
@@ -641,7 +713,7 @@ async function generateReply(commentText, settings = {}, templates = [], authorN
       if (reply && validateGuidedFacts(chosen.content, reply, sources)) {
         return withNote({ sentiment, template: templateRef(chosen), templateMode: 'guided', reply });
       }
-      notes.push('AI viết lại làm sai hoặc thiếu thông tin của mẫu, đã gửi nguyên văn mẫu');
+      notes.push('AI viết lại làm sai hoặc thiếu thông tin của mẫu, dùng nguyên văn mẫu');
       return withNote({ sentiment, template: templateRef(chosen), templateMode: 'guided', reply: chosen.content });
     }
     const check = reply ? validateReplyFacts(reply, sources) : { valid: false, violations: ['câu trả lời rỗng'] };
@@ -653,7 +725,7 @@ async function generateReply(commentText, settings = {}, templates = [], authorN
       );
       continue;
     }
-    notes.push(`AI đưa thông tin không có trong dữ liệu (${check.violations.join('; ')}), đã thay bằng lời mời nhắn tin`);
+    notes.push(`AI đưa thông tin không có trong dữ liệu (${check.violations.join('; ')}), thay bằng lời mời nhắn tin`);
     return withNote({ sentiment, template: null, reply: fillTemplate(HANDOFF_REPLY, name), handoff: true });
   }
   throw new Error('AI không trả về nội dung');
@@ -1502,14 +1574,45 @@ async function replyToComment(pageId, ctx, logId, settings) {
   }
 }
 
-// Tự thử lại bình luận lỗi tạm thời: tối đa 3 lần, cách nhau ít nhất 2 phút, trong vòng 24 giờ
+// ═══════════════════════ CHỈ TỰ TRẢ LỜI BÌNH LUẬN MỚI ═══════════════════════
+// Bình luận đăng TRƯỚC mốc bật tự trả lời (replySince) không bao giờ được tool tự trả lời.
+// Bình luận tới tay tool quá muộn (máy chủ tắt, token lỗi, Facebook giới hạn...) — quá thời gian chờ + MAX_LATE —
+// cũng không tự trả lời nữa. Cả hai vẫn hiện ở mục Hoạt động để chủ Page tự trả lời nếu muốn.
+const MAX_LATE_MINUTES = Math.max(1, Number.parseInt(process.env.COMMENT_AI_MAX_LATE_MINUTES || '30', 10) || 30);
+const MAX_LATE_MS = MAX_LATE_MINUTES * 60 * 1000;
+
+// created_time của Facebook: chuỗi ISO (Graph API) hoặc số giây (webhook)
+function parseCreatedTime(value) {
+  if (value === null || value === undefined || value === '') return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+  const text = String(value).trim();
+  const date = /^\d+$/.test(text)
+    ? new Date(Number(text) < 1e12 ? Number(text) * 1000 : Number(text))
+    : new Date(text);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+// Trả về lý do không tự trả lời ('before_enabled' | 'too_old') hoặc null. Không rõ thời điểm đăng thì coi như mới.
+function autoReplyBlock(createdAt, settings, now = Date.now()) {
+  const created = parseCreatedTime(createdAt);
+  if (!created) return null;
+  const since = settings.replySince ? new Date(settings.replySince).getTime() : Number.NaN;
+  // Facebook làm tròn created_time tới giây
+  if (Number.isFinite(since) && created.getTime() < Math.floor(since / 1000) * 1000) return 'before_enabled';
+  const delayMs = (Number(settings.replyDelayMinutes) || 0) * 60 * 1000;
+  if (now - created.getTime() > delayMs + MAX_LATE_MS) return 'too_old';
+  return null;
+}
+
+// Tự thử lại bình luận lỗi tạm thời: tối đa 3 lần, cách nhau ít nhất 2 phút, chỉ khi bình luận còn mới
 const RETRY_MAX_ATTEMPTS = 3;
 const RETRY_MIN_GAP_MS = 2 * 60 * 1000;
 
 async function retryFailedComments(pageId, settings, { now = Date.now() } = {}) {
   if (!settings.aiEnabled && !settings.onlyTemplates) return 0;
   const rows = (await exec(`
-    SELECT TOP 5 p.comment_id, p.name_source, l.id AS log_id, l.post_id, l.message, l.actor_id, l.actor_name
+    SELECT TOP 5 p.comment_id, p.name_source, l.id AS log_id, l.post_id, l.message, l.actor_id, l.actor_name,
+           l.comment_created_at, l.created_at AS log_created_at
       FROM dbo.CommentAiProcessedComments p
       JOIN dbo.CommentAiLogs l ON l.page_id = p.page_id AND l.comment_id = p.comment_id AND l.kind IN ('comment', 'template')
      WHERE p.page_id = @pageId AND p.status = 'failed' AND p.retryable = 1 AND p.attempts < @maxAttempts
@@ -1529,6 +1632,12 @@ async function retryFailedComments(pageId, settings, { now = Date.now() } = {}) 
        WHERE page_id=@pageId AND comment_id=@commentId AND status='failed'
     `, [PAGE(pageId), ['commentId', sql.VarChar(100), commentId], ['now', sql.DateTime2, new Date()]]);
     if (!(claimed.rowsAffected?.[0] || 0)) continue;
+    const block = autoReplyBlock(row.comment_created_at || row.log_created_at, settings, now);
+    if (block) {
+      await updateLog(row.log_id, { status: 'skipped', error: block });
+      await updateProcessedComment(pageId, commentId, 'skipped', block, row.name_source);
+      continue;
+    }
     // Phòng trường hợp lần trước thực ra đã đăng được phản hồi: không đăng lần nữa
     const existing = (await exec('SELECT TOP 1 comment_id FROM dbo.PageReplies WHERE page_id=@pageId AND parent_id=@parentId', [
       PAGE(pageId), ['parentId', sql.VarChar(100), commentId]
@@ -1552,7 +1661,206 @@ async function retryFailedComments(pageId, settings, { now = Date.now() } = {}) 
   return retried;
 }
 
-// v: { comment_id, post_id, message, from: { id, name }, parent: { id } }
+// ═══════════════════════ CHỜ CHỦ PAGE TRẢ LỜI TRƯỚC + TỰ TRẢ LỜI TRONG TOOL ═══════════════════════
+// Lỗi do tool tự báo (khác lỗi axios: axios bản mới cũng gắn error.status)
+const httpError = (status, message) => Object.assign(new Error(message), { status, expose: true });
+const ctxFromLog = (row, nameSource = null) => ({
+  commentId: String(row.comment_id),
+  postId: row.post_id,
+  message: String(row.message || ''),
+  fromId: row.actor_id ? String(row.actor_id) : '',
+  name: row.actor_name || 'bạn',
+  nameSource
+});
+
+// Dưới bình luận đã có phản hồi của chính Page (chủ Page tự trả lời trên Facebook) chưa?
+// 'replied' | 'none' | 'missing' (bình luận đã bị xóa)
+async function ownerReplyState(pageId, commentId, token) {
+  try {
+    const res = await graphGet(`${GRAPH}/${encodeURIComponent(commentId)}/comments`, {
+      params: { fields: 'id,from{id}', limit: 50, access_token: token },
+      timeout: 15000
+    });
+    return (res.data?.data || []).some((c) => String(c.from?.id || '') === String(pageId)) ? 'replied' : 'none';
+  } catch (error) {
+    if (isMissingGraphObject(error)) return 'missing';
+    throw error;
+  }
+}
+
+/**
+ * Bình luận đã chờ đủ thời gian: chủ Page đã tự trả lời trên Facebook thì bỏ qua, chưa thì tool trả lời.
+ * Gọi trong mỗi lần quét (quét nền và quét khi trang Hoạt động đang mở).
+ */
+async function processWaitingComments(pageId, settings, { now = Date.now() } = {}) {
+  const delayMs = (Number(settings.replyDelayMinutes) || 0) * 60 * 1000;
+  const rows = (await exec(`
+    SELECT TOP 10 p.comment_id, p.name_source, p.processed_at, l.id AS log_id, l.post_id, l.message, l.actor_id, l.actor_name,
+           l.comment_created_at, l.created_at AS log_created_at
+      FROM dbo.CommentAiProcessedComments p
+      JOIN dbo.CommentAiLogs l ON l.page_id = p.page_id AND l.comment_id = p.comment_id AND l.kind IN ('comment', 'template')
+     WHERE p.page_id = @pageId AND p.status = 'waiting' AND p.processed_at <= @due
+     ORDER BY p.processed_at ASC
+  `, [PAGE(pageId), ['due', sql.DateTime2, new Date(now - delayMs)]])).recordset;
+  let handled = 0;
+  for (const row of rows) {
+    const commentId = String(row.comment_id);
+    const params = [PAGE(pageId), ['commentId', sql.VarChar(100), commentId]];
+    // Giữ chỗ (không đổi processed_at để còn tính hạn chờ nếu phải để lại lần sau)
+    const claimed = await exec(`
+      UPDATE dbo.CommentAiProcessedComments SET status='processing'
+       WHERE page_id=@pageId AND comment_id=@commentId AND status='waiting'
+    `, params);
+    if (!(claimed.rowsAffected?.[0] || 0)) continue;
+    handled++;
+    const skip = async (reason) => {
+      await updateLog(row.log_id, { status: 'skipped', error: reason });
+      await updateProcessedComment(pageId, commentId, 'skipped', reason, row.name_source);
+    };
+    if (!settings.aiEnabled && !settings.onlyTemplates) { await skip('reply_disabled'); continue; }
+    // Quá hạn (vd máy chủ tắt lâu) hoặc đăng trước khi bật lại tự trả lời: không tự trả lời muộn
+    const block = autoReplyBlock(row.comment_created_at || row.log_created_at, settings, now);
+    if (block) { await skip(block); continue; }
+    try {
+      const token = await pageToken(pageId);
+      if (token) {
+        const state = await ownerReplyState(pageId, commentId, token);
+        if (state === 'replied') { await skip('owner_replied'); continue; }
+        if (state === 'missing') { await skip('comment_deleted'); continue; }
+      }
+    } catch (error) {
+      // Không kiểm tra được: để lần quét sau, tránh trả lời đè lên câu chủ Page có thể đã viết
+      console.warn(`[CommentAI] Chưa kiểm tra được phản hồi của chủ Page cho ${commentId}:`, errorText(error));
+      await exec(`UPDATE dbo.CommentAiProcessedComments SET status='waiting' WHERE page_id=@pageId AND comment_id=@commentId AND status='processing'`, params);
+      continue;
+    }
+    await updateLog(row.log_id, { status: 'pending' });
+    await replyToComment(pageId, ctxFromLog(row, row.name_source), row.log_id, settings);
+  }
+  return handled;
+}
+
+// Dòng nhật ký là bình luận của khách mà chủ Page trả lời được
+async function requireCustomerComment(pageId, logId) {
+  const log = await getLogRow(pageId, logId);
+  if (!log) throw httpError(404, 'Không tìm thấy dòng hoạt động.');
+  if (!log.comment_id || !['comment', 'template'].includes(log.kind)) throw httpError(400, 'Dòng này không phải bình luận của khách.');
+  if (log.error === 'page_comment') throw httpError(400, 'Đây là bình luận của chính Page.');
+  return log;
+}
+
+async function processedStatus(pageId, commentId) {
+  const result = await exec('SELECT TOP 1 status FROM dbo.CommentAiProcessedComments WHERE page_id=@pageId AND comment_id=@commentId', [
+    PAGE(pageId), ['commentId', sql.VarChar(100), String(commentId)]
+  ]);
+  return result.recordset[0]?.status ?? null;
+}
+
+/**
+ * Chủ Page tự trả lời một bình luận ngay trong tool. Đăng lên Facebook dưới tên Page, ghi người trả lời vào nhật ký.
+ * Bình luận đang chờ sẽ không được tool tự trả lời nữa.
+ */
+async function manualReply(pageId, logId, text, who) {
+  const message = String(text || '').trim();
+  if (!message) throw httpError(400, 'Hãy nhập nội dung trả lời.');
+  if (message.length > 2000) throw httpError(400, 'Câu trả lời tối đa 2000 ký tự.');
+  const log = await requireCustomerComment(pageId, logId);
+  if (log.status === 'done' || await findReplyCommentId(pageId, log)) throw httpError(409, 'Bình luận này đã có phản hồi của Page.');
+  const commentId = String(log.comment_id);
+  const params = [PAGE(pageId), ['commentId', sql.VarChar(100), commentId]];
+
+  // Giữ chỗ để tool không tự trả lời cùng lúc
+  const previous = await processedStatus(pageId, commentId);
+  if (previous === 'processing') throw httpError(409, 'Tool đang trả lời bình luận này, vui lòng thử lại sau ít giây.');
+  if (previous === null) {
+    await exec(`
+      INSERT INTO dbo.CommentAiProcessedComments (page_id, comment_id, status, source, processed_at)
+      VALUES (@pageId, @commentId, 'processing', 'manual', @now)
+    `, [...params, ['now', sql.DateTime2, new Date()]]).catch((error) => {
+      if (isDuplicateError(error)) throw httpError(409, 'Tool đang trả lời bình luận này, vui lòng thử lại sau ít giây.');
+      throw error;
+    });
+  } else {
+    const claimed = await exec(`
+      UPDATE dbo.CommentAiProcessedComments SET status='processing'
+       WHERE page_id=@pageId AND comment_id=@commentId AND status=@previous
+    `, [...params, ['previous', sql.VarChar(20), previous]]);
+    if (!(claimed.rowsAffected?.[0] || 0)) throw httpError(409, 'Tool đang trả lời bình luận này, vui lòng thử lại sau ít giây.');
+  }
+
+  let replyCommentId = '';
+  try {
+    const token = await requirePageToken(pageId);
+    const posted = await graphPost(`${GRAPH}/${encodeURIComponent(commentId)}/comments`, { message, access_token: token }, { timeout: 20000 });
+    replyCommentId = String(posted.data?.id || '');
+  } catch (error) {
+    await exec(`UPDATE dbo.CommentAiProcessedComments SET status=@previous WHERE page_id=@pageId AND comment_id=@commentId AND status='processing'`, [
+      ...params, ['previous', sql.VarChar(20), previous || 'skipped']
+    ]).catch(() => {});
+    if (error.expose || (error.status && !error.response && !error.isAxiosError)) throw error;
+    throw httpError(400, `Không gửi được câu trả lời lên Facebook: ${errorText(error)}`);
+  }
+  if (replyCommentId) {
+    await exec(`
+      INSERT INTO dbo.PageReplies (comment_id, page_id, parent_id, created_at)
+      VALUES (@replyId, @pageId, @commentId, @now)
+    `, [...params, ['replyId', sql.VarChar(100), replyCommentId], ['now', sql.DateTime2, new Date()]])
+      .catch((error) => { if (!isDuplicateError(error)) throw error; });
+  }
+  await updateLog(log.id, {
+    status: 'done', reply: message, error: null, sentiment: log.sentiment, kind: 'comment',
+    replyCommentId: replyCommentId || null, repliedBy: String(who || 'Chủ Page').slice(0, 120)
+  });
+  await updateProcessedComment(pageId, commentId, 'done', 'manual');
+  return getLogRow(pageId, log.id);
+}
+
+/**
+ * AI soạn sẵn câu trả lời cho một bình luận (không đăng) để chủ Page xem, sửa rồi tự gửi.
+ * Luôn soạn như chế độ AI (kể cả khi Page đang tắt hoặc chỉ theo mẫu); AI lỗi thì thử theo mẫu.
+ */
+async function draftReplyForLog(pageId, logId) {
+  const log = await requireCustomerComment(pageId, logId);
+  const [saved, templates, pageName] = await Promise.all([getPageSettings(pageId), activeTemplates(pageId), getPageName(pageId)]);
+  const name = log.actor_name || 'bạn';
+  const loadContext = () => getCommentPostContext(pageId, log.post_id);
+  let result;
+  try {
+    result = await generateReply(log.message || '', { ...saved, aiEnabled: true, onlyTemplates: false, negativeAction: 'reply' }, templates, name, loadContext, { pageName });
+  } catch (error) {
+    result = await generateReply(log.message || '', { ...saved, aiEnabled: false, onlyTemplates: true }, templates, name, '', { pageName });
+    result.note = [`AI chưa soạn được (${errorText(error)})${result.skip ? '' : ', đây là câu theo mẫu'}`, result.note].filter(Boolean).join(' · ');
+  }
+  if (result.skip || !result.reply) {
+    return { reply: '', template: null, note: [result.reason, result.note].filter(Boolean).join(' · ') || 'Chưa soạn được câu trả lời, bạn hãy tự viết.' };
+  }
+  return { reply: result.reply, template: result.template || null, note: result.note || null };
+}
+
+/**
+ * Bình luận đang chờ: action 'now' = để tool trả lời ngay (theo cách trả lời đang chọn),
+ * 'cancel' = không tự trả lời bình luận này nữa.
+ */
+async function resolveWaiting(pageId, logId, action) {
+  const log = await requireCustomerComment(pageId, logId);
+  if (log.status !== 'waiting') throw httpError(409, 'Bình luận này không còn ở trạng thái chờ.');
+  const commentId = String(log.comment_id);
+  const claimed = await exec(`
+    UPDATE dbo.CommentAiProcessedComments SET status='processing'
+     WHERE page_id=@pageId AND comment_id=@commentId AND status='waiting'
+  `, [PAGE(pageId), ['commentId', sql.VarChar(100), commentId]]);
+  if (!(claimed.rowsAffected?.[0] || 0)) throw httpError(409, 'Bình luận này không còn ở trạng thái chờ.');
+  if (action === 'cancel') {
+    await updateLog(log.id, { status: 'skipped', error: 'owner_skipped' });
+    await updateProcessedComment(pageId, commentId, 'skipped', 'owner_skipped');
+  } else {
+    await updateLog(log.id, { status: 'pending' });
+    await replyToComment(pageId, ctxFromLog(log), log.id, await getPageSettings(pageId));
+  }
+  return getLogRow(pageId, log.id);
+}
+
+// v: { comment_id, post_id, message, from: { id, name }, parent: { id }, created_time }
 // Trả về true khi đây là bình luận mới được nhận xử lý (false nếu đã xử lý trước đó)
 async function handleComment(pageId, v, source = 'poll') {
   const commentId = String(v.comment_id || v.id || '');
@@ -1560,6 +1868,7 @@ async function handleComment(pageId, v, source = 'poll') {
   if (!(await claimComment(pageId, commentId, source))) return false;
 
   const message = String(v.message || '').trim();
+  const createdAt = parseCreatedTime(v.created_time);
   let from = v.from?.id ? v.from : null;
   const base = {
     kind: 'comment',
@@ -1567,7 +1876,8 @@ async function handleComment(pageId, v, source = 'poll') {
     commentId,
     actorId: from?.id || null,
     actorName: from?.name || null,
-    message
+    message,
+    commentCreatedAt: createdAt
   };
   let commenter = { fromId: from?.id ? String(from.id) : '', name: 'bạn', nameSource: 'fallback' };
   try {
@@ -1612,6 +1922,15 @@ async function handleComment(pageId, v, source = 'poll') {
       return true;
     }
 
+    // Bình luận cũ (đăng trước khi bật tự trả lời, hoặc tới tay tool quá muộn): không tự trả lời, không ẩn,
+    // chỉ ghi vào Hoạt động để chủ Page tự trả lời nếu muốn
+    const block = autoReplyBlock(createdAt, settings);
+    if (block) {
+      await addLog(pageId, { ...base, status: 'skipped', error: block });
+      await updateProcessedComment(pageId, commentId, 'skipped', block, commenter.nameSource);
+      return true;
+    }
+
     // Bình luận tục tĩu: mặc định bỏ qua (chủ Page xem trong nhật ký / thông báo), không để mẫu "hỏi mua" tự trả lời
     if (settings.negativeAction !== 'reply' && isProfane(message)) {
       const reason = await applyNegativeAction(pageId, commentId, settings.negativeAction, 'profanity');
@@ -1620,9 +1939,15 @@ async function handleComment(pageId, v, source = 'poll') {
       return true;
     }
 
-    const logId = await addLog(pageId, { ...base, status: 'pending' });
+    // Có đặt thời gian chờ: để chủ Page tự trả lời trước, hết giờ mà chưa ai trả lời thì tool mới trả lời
+    const waiting = settings.replyDelayMinutes > 0;
+    const logId = await addLog(pageId, { ...base, status: waiting ? 'waiting' : 'pending' });
     if (!logId) {
       await updateProcessedComment(pageId, commentId, 'duplicate', 'duplicate', commenter.nameSource);
+      return true;
+    }
+    if (waiting) {
+      await updateProcessedComment(pageId, commentId, 'waiting', null, commenter.nameSource);
       return true;
     }
     await replyToComment(pageId, {
@@ -1682,7 +2007,8 @@ async function handleWebhookBody(body) {
         post_id: v.post_id,
         message: v.message,
         from: v.from ? { id: v.from.id, name: v.from.name } : null,
-        parent: v.parent
+        parent: v.parent,
+        created_time: v.created_time
       }, 'webhook').catch((e) => console.error('[CommentAI Webhook]', errorText(e)));
     }
   }
@@ -1731,14 +2057,21 @@ async function pollAll() {
   }
 }
 
-// Quét một Fanpage. manual = người dùng bấm quét / trang Hoạt động tự quét: giới hạn 1 lần mỗi 20 giây cho mỗi Page.
+// Quét một Fanpage. manual = người dùng bấm quét / trang Hoạt động tự quét (10 giây/lần khi đang mở):
+// mỗi Page tối đa 1 lần / 8 giây. Quét tay chỉ đọc bài vừa có hoạt động; 3 bài mới nhất được xem lại tối đa 1 lần / phút.
+// Facebook báo giới hạn tần suất thì tạm dừng quét Page đó 5 phút.
 // Trả về { count: số bình luận mới đã nhận xử lý, skipped, reason }.
 const pollingPages = new Set();
 const manualScanAt = new Map();
-const MANUAL_SCAN_GAP_MS = 20 * 1000;
+const fullScanAt = new Map();
+const pollCooldownUntil = new Map();
+const MANUAL_SCAN_GAP_MS = 8 * 1000;
+const FULL_SCAN_GAP_MS = 60 * 1000;
+const RATE_LIMIT_COOLDOWN_MS = 5 * 60 * 1000;
 
 async function pollPage(pageId, { manual = false } = {}) {
   const id = String(pageId);
+  if (Date.now() < (pollCooldownUntil.get(id) || 0)) return { count: 0, skipped: true, reason: 'rate_limited' };
   if (manual) {
     if (Date.now() - (manualScanAt.get(id) || 0) < MANUAL_SCAN_GAP_MS) return { count: 0, skipped: true, reason: 'recent' };
     manualScanAt.set(id, Date.now());
@@ -1749,15 +2082,25 @@ async function pollPage(pageId, { manual = false } = {}) {
   try {
     const startedAt = new Date();
     const settings = await getPageSettings(id);
-    const since = settings.pollSince ? new Date(settings.pollSince) : startedAt; // chưa có mốc: chỉ xử lý bình luận từ giờ
+    // Mốc quét: lần quét trước (chưa có thì từ giờ), không sớm hơn mốc bật tự trả lời và không quá 24 giờ trước
+    const sinceMs = [
+      settings.pollSince ? new Date(settings.pollSince).getTime() : startedAt.getTime(),
+      startedAt.getTime() - DAY_MS,
+      (settings.aiEnabled || settings.onlyTemplates) && settings.replySince
+        ? Math.floor(new Date(settings.replySince).getTime() / 1000) * 1000
+        : Number.NaN
+    ].filter(Number.isFinite);
+    const since = new Date(Math.max(...sinceMs));
     const token = await pageToken(id);
     if (!token) return { count: 0, skipped: true, reason: 'no_token' };
     const posts = await graphGet(`${GRAPH}/${id}/posts`, { params: { fields: 'id,updated_time', limit: 25, access_token: token }, timeout: 20000 });
     // updated_time của bài đổi khi có bình luận mới: chỉ đọc bình luận của bài có hoạt động sau mốc quét
-    // (luôn xem 3 bài mới nhất cho chắc) để giảm số lần gọi Facebook
-    const activeAfter = since.getTime() - 5 * 60 * 1000;
+    // (quét đầy đủ thì xem thêm 3 bài mới nhất cho chắc) để giảm số lần gọi Facebook
+    const full = !manual || Date.now() - (fullScanAt.get(id) || 0) >= FULL_SCAN_GAP_MS;
+    if (full) fullScanAt.set(id, Date.now());
+    const activeAfter = since.getTime() - (full ? 5 * 60 * 1000 : 60 * 1000);
     const targets = (posts.data?.data || []).filter((post, index) =>
-      index < 3 || !post.updated_time || new Date(post.updated_time).getTime() >= activeAfter);
+      (full && index < 3) || !post.updated_time || new Date(post.updated_time).getTime() >= activeAfter);
     for (const post of targets) {
       const sinceEpoch = Math.floor(since.getTime() / 1000);
       let nextUrl = `${GRAPH}/${post.id}/comments`;
@@ -1782,7 +2125,8 @@ async function pollPage(pageId, { manual = false } = {}) {
             message: c.message,
             from: c.from ? { id: c.from.id, name: c.from.name } : null,
             parent: c.parent,
-            can_comment: c.can_comment
+            can_comment: c.can_comment,
+            created_time: c.created_time
           }, 'poll');
           if (isNew) count++;
         }
@@ -1792,11 +2136,16 @@ async function pollPage(pageId, { manual = false } = {}) {
     }
     // Giữ 2 phút chồng lấn phòng Facebook trả bình luận chậm; ID đã xử lý giúp không trả lời trùng
     await exec('UPDATE dbo.CommentAiPageSettings SET poll_since=@since WHERE page_id=@pageId', [PAGE(id), ['since', sql.DateTime2, new Date(startedAt.getTime() - 2 * 60 * 1000)]]);
+    await processWaitingComments(id, settings).catch((error) => console.warn(`[CommentAI Waiting] Page ${id}:`, errorText(error)));
     await retryFailedComments(id, settings).catch((error) => console.warn(`[CommentAI Retry] Page ${id}:`, errorText(error)));
     if (!manual) await maybeAutoSuggest(id, settings);
     return { count };
   } catch (error) {
     console.error(`[CommentAI Poll] Page ${id}:`, errorText(error));
+    if (isGraphRateLimit(error)) {
+      pollCooldownUntil.set(id, Date.now() + RATE_LIMIT_COOLDOWN_MS);
+      return { count, skipped: true, reason: 'rate_limited' };
+    }
     if (manual) throw error;
     return { count, skipped: true, reason: 'error' };
   } finally {
@@ -1912,6 +2261,8 @@ async function buildDiagnostics(pageId, { full = false, host = '', isAdmin = fal
       return `${row.name_source}=${total} (${Math.round(total * 100 / namedTotal)}%)`;
     }).join(', ') : '(chưa có dữ liệu)'}`);
     add(`Bình luận lỗi tạm thời đang chờ tự thử lại: ${await count('dbo.CommentAiProcessedComments', `page_id=@pageId AND status='failed' AND retryable=1 AND attempts < ${RETRY_MAX_ATTEMPTS}`, [PAGE(pageId)])}`);
+    add(`Thời gian chờ chủ Page trả lời trước: ${settings.replyDelayMinutes ? `${settings.replyDelayMinutes} phút` : 'không chờ (trả lời ngay)'} · đang chờ: ${await count('dbo.CommentAiProcessedComments', `page_id=@pageId AND status='waiting'`, [PAGE(pageId)])}`);
+    add(`Chỉ tự trả lời bình luận đăng từ: ${settings.replySince || '(chưa bật tự trả lời)'} · trễ tối đa ${MAX_LATE_MINUTES} phút (sau thời gian chờ) · bình luận cũ đã bỏ qua: ${await count('dbo.CommentAiLogs', `${commentKinds} AND status='skipped' AND error IN ('before_enabled', 'too_old')`, [PAGE(pageId)])}`);
     add(`Tổng bình luận đã ghi: ${await count('dbo.CommentAiLogs', commentKinds, [PAGE(pageId)])}`);
     add(`Bình luận không rõ người gửi (đã bỏ qua, không trả lời): ${await count('dbo.CommentAiLogs', `${commentKinds} AND status='skipped' AND error='unknown_sender'`, [PAGE(pageId)])}`);
     add(`Bình luận không rõ người gửi nhưng đã trả lời (bản cũ, trước khi sửa): ${await count('dbo.CommentAiLogs', `${commentKinds} AND status='done' AND actor_id IS NULL`, [PAGE(pageId)])}`);
@@ -1988,14 +2339,17 @@ async function buildDiagnostics(pageId, { full = false, host = '', isAdmin = fal
 }
 
 module.exports = {
+  MAX_LATE_MINUTES,
   POLL_INTERVAL_SECONDS,
   activeTemplates,
   addLog,
+  autoReplyBlock,
   buildDiagnostics,
   createTemplate,
   deleteCustomer,
   deleteLog,
   deleteLogs,
+  draftReplyForLog,
   formatFacebookHours,
   generateInboxReply,
   generateReply,
@@ -2008,11 +2362,14 @@ module.exports = {
   listLogs,
   listSuggestions,
   listTemplates,
+  manualReply,
   pollAll,
   pollPage,
   previewReply,
+  processWaitingComments,
   refreshFacebookPageInfo,
   removeTemplate,
+  resolveWaiting,
   retryFailedComments,
   reviewTemplate,
   runSuggestions,

@@ -215,6 +215,7 @@ function TemplatesPanel({ pageId }) {
             <div>
               <label className="field-label" htmlFor="tpl-keywords">Từ khóa nhận biết (cách nhau dấu phẩy)</label>
               <input id="tpl-keywords" className="field" value={form.keywords} onChange={(e) => setForm({ ...form, keywords: e.target.value })} placeholder="giá, bao nhiêu" />
+              <small className="muted" style={{ display: 'block', marginTop: 4 }}>Gõ từ khóa có dấu để khớp đúng dấu: “giá” khớp “giá bao nhiêu”, “gia bn” nhưng không khớp “gia đình”. Từ khóa ngắn (3 chữ cái trở xuống) phải khớp nguyên từ.</small>
             </div>
           </div>
           <div>

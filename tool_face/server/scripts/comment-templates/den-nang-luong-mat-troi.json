@@ -1,0 +1,112 @@
+{
+  "name": "Đèn năng lượng mặt trời – giọng trò chuyện",
+  "description": "Bộ mẫu trả lời bình luận cho shop đèn năng lượng mặt trời: trò chuyện, hỏi lại nhu cầu của khách, không chào hàng hay báo giá dưới bình luận. Các nhóm lấy từ bình luận thật: hỏi giá, khen, bình luận chấm / ngắn, chê đắt, hỏi đại lý, muốn mua, hỏi thông số, bảo hành, phản ánh lỗi, khuyến mãi, khu vực.",
+  "tone": "Giọng trò chuyện thân thiện, gần gũi như người bán quen nói chuyện với bà con; xưng em, gọi khách bằng tên hoặc \"mình\". Không chào hàng, không đưa giá hay khuyến mãi cụ thể dưới bình luận. Trả lời đúng điều khách nói, rồi hỏi lại một câu ngắn (định lắp ở đâu, cần sáng chỗ nào...) để tiếp tục câu chuyện; khi cần tư vấn chi tiết thì mời khách nhắn tin cho Page. Không nói là đã gửi tin nhắn cho khách. Tối đa 3 câu, tối đa 1 emoji.",
+  "templates": [
+    {
+      "name": "Hỏi giá – hỏi chỗ lắp",
+      "keywords": "giá, bao nhiêu, bnhiêu, bao nhiu, bao tiền, nhiêu tiền, nhiu tiền, bn tiền, giá bn, báo giá, xin giá, giá sao, giá cả, giá thế nào, giá như nào, giá ntn, hết bao nhiêu, mấy tiền, mấy trăm, mấy triệu",
+      "content": "Dạ {ten} ơi, giá mỗi mẫu đèn bên em khác nhau tùy chỗ mình định lắp đó ạ. Nhà mình tính lắp ở sân, cổng hay ngoài vườn? Mình nhắn Page một tin để em tư vấn đúng loại, khỏi mua phí nha 😊",
+      "mode": "guided",
+      "aiInstruction": "Giọng trò chuyện, không chào hàng, không nêu giá hay khuyến mãi. Hỏi lại khách định lắp đèn ở đâu. Tối đa 3 câu, tối đa 1 emoji."
+    },
+    {
+      "name": "Hỏi giá – hỏi diện tích",
+      "keywords": "giá, bao nhiêu, bnhiêu, bao nhiu, bao tiền, nhiêu tiền, nhiu tiền, bn tiền, giá bn, báo giá, xin giá, giá sao, giá cả, giá thế nào, giá như nào, giá ntn, hết bao nhiêu, mấy tiền, mấy trăm, mấy triệu",
+      "content": "Dạ em chào {ten} ạ! Chỗ mình cần chiếu sáng rộng chừng bao nhiêu để em gợi ý mẫu vừa đủ sáng, khỏi phải mua loại to tốn tiền nha? Mình nhắn tin cho Page, em gửi chi tiết từng mẫu cho mình xem ạ.",
+      "mode": "guided",
+      "aiInstruction": "Giọng trò chuyện, không chào hàng, không nêu giá hay khuyến mãi. Hỏi lại khách khoảng sân / chỗ cần chiếu sáng rộng bao nhiêu. Tối đa 3 câu."
+    },
+    {
+      "name": "Khen – hỏi thăm",
+      "keywords": "ngon, tuyệt vời, tuyệt, đẹp, đẹp quá, quá đẹp, đẹp ghê, xịn quá, xịn xò, sáng quá, sáng ghê, sáng thật, hay quá, tốt quá, ưng quá, thích quá, được đấy, ok đấy, quá ngon, 👍, ❤️, ❤, 😍, 🥰, 👏, 💯, 🔥",
+      "content": "Em cảm ơn {ten} nhiều nha 😍 Nhà mình đang dùng đèn bên em rồi hay đang tính lắp ạ? Có gì cứ hỏi em nhé!",
+      "mode": "guided",
+      "aiInstruction": "Cảm ơn chân thành, vui vẻ, không chào hàng. Hỏi thăm khách đã dùng đèn chưa. Tối đa 2-3 câu, tối đa 1 emoji."
+    },
+    {
+      "name": "Khen – xin ảnh thực tế",
+      "keywords": "ngon, tuyệt vời, tuyệt, đẹp, đẹp quá, quá đẹp, đẹp ghê, xịn quá, xịn xò, sáng quá, sáng ghê, sáng thật, hay quá, tốt quá, ưng quá, thích quá, được đấy, ok đấy, quá ngon, 👍, ❤️, ❤, 😍, 🥰, 👏, 💯, 🔥",
+      "content": "Hihi em cảm ơn {ten} đã ủng hộ ạ! Nếu nhà mình lắp rồi thì chụp giúp em tấm ảnh đèn lúc tối nha, em vui lắm luôn 😊",
+      "mode": "guided",
+      "aiInstruction": "Cảm ơn vui vẻ, gần gũi, không chào hàng. Nhẹ nhàng xin khách ảnh đèn thực tế nếu đã lắp. Tối đa 2-3 câu, tối đa 1 emoji."
+    },
+    {
+      "name": "Bình luận chấm / ngắn – chào hỏi",
+      "keywords": "., .., ..., ?, ??, ib, inbox, ib shop, ib em, ib e, check ib, chấm, hóng, quan tâm, qt, xin info, xin thông tin, tư vấn, tư vấn giúp, cần tư vấn",
+      "content": "Dạ em thấy {ten} ghé rồi nè 😊 Mình đang quan tâm đèn cho sân, cổng hay chuồng trại ạ? Mình nhắn Page một tin, em tư vấn kỹ cho mình nhé.",
+      "mode": "guided",
+      "aiInstruction": "Khách chỉ chấm hoặc gõ rất ngắn để báo quan tâm: chào thân mật, hỏi khách cần đèn cho chỗ nào, mời nhắn tin. Không chào hàng, không nói là đã gửi tin nhắn. Tối đa 3 câu."
+    },
+    {
+      "name": "Bình luận chấm / ngắn – mời hỏi",
+      "keywords": "., .., ..., ?, ??, ib, inbox, ib shop, ib em, ib e, check ib, chấm, hóng, quan tâm, qt, xin info, xin thông tin, tư vấn, tư vấn giúp, cần tư vấn",
+      "content": "Em chào {ten} ạ! Mình cần tìm hiểu mẫu đèn nào cứ hỏi em ngay đây hoặc nhắn Page nha, em ở đây nè.",
+      "mode": "guided",
+      "aiInstruction": "Chào thân mật, mời khách cứ hỏi ngay dưới bình luận hoặc nhắn tin. Không chào hàng, không nói là đã gửi tin nhắn. Tối đa 2 câu."
+    },
+    {
+      "name": "Chê đắt – lắng nghe",
+      "keywords": "mắc quá, đắt quá, mắc vậy, đắt vậy, đắt thế, mắc thế, hơi mắc, hơi đắt, mắc ghê, đắt ghê, chát quá, giá chát, đắt quá trời, mắc dữ",
+      "content": "Dạ em hiểu mà {ten} ơi, mua gì cũng muốn đáng đồng tiền hết ạ. Mình cho em biết chỗ định lắp nha, em tìm mẫu vừa túi tiền mà vẫn đủ sáng cho mình.",
+      "mode": "guided",
+      "aiInstruction": "Đồng cảm, không cãi, không hạ giá, không nêu giá. Hỏi chỗ định lắp để gợi ý mẫu vừa túi tiền. Tối đa 3 câu."
+    },
+    {
+      "name": "Hỏi đại lý / lấy sỉ",
+      "keywords": "đại lý, đại lí, làm đại lý, chính sách đại lý, giá sỉ, lấy sỉ, bán sỉ, nhập hàng, cộng tác viên, ctv, phân phối",
+      "content": "Dạ bên em rất vui được hợp tác với {ten} ạ! Mình đang kinh doanh ở khu vực nào? Mình nhắn Page để em gửi chính sách và trao đổi kỹ hơn nha.",
+      "mode": "guided",
+      "aiInstruction": "Vui vẻ, lịch sự, không hứa chiết khấu hay điều kiện cụ thể. Hỏi khu vực kinh doanh và mời nhắn tin. Tối đa 3 câu."
+    },
+    {
+      "name": "Muốn mua / đặt hàng",
+      "keywords": "mua ở đâu, mua đâu, đặt hàng, đặt mua, chốt, lấy 1, lấy 2, lấy một, lấy hai, lấy 1 bộ, lấy 2 bộ, order, ship, có ship, giao hàng, mua thế nào, mua như nào, đặt ở đâu, shopee, link",
+      "content": "Dạ {ten} muốn lấy thì nhắn Page giúp em tên, số điện thoại với địa chỉ nhận nha, em lên đơn và hẹn giao cho mình ạ. Mình định lắp ở đâu để em chọn mẫu cho hợp luôn nè?",
+      "mode": "guided",
+      "aiInstruction": "Vui vẻ hướng dẫn khách nhắn tin tên, số điện thoại, địa chỉ để lên đơn (không bảo khách để số điện thoại dưới bình luận). Không nêu giá, không hứa thời gian giao cụ thể. Tối đa 3 câu."
+    },
+    {
+      "name": "Hỏi thông số – kích thước, pin",
+      "keywords": "kích thước, tấm pin, pin, công suất, bao nhiêu w, mấy w, bao nhiêu oát, mấy oát, sáng được bao lâu, sáng mấy tiếng, sáng bao lâu, sáng mấy đêm, chiếu được, bao nhiêu m2, mấy mét, trời mưa, mưa có sáng, dùng được bao lâu, độ bền, bền không",
+      "content": "Dạ câu này hay nè {ten}! Mỗi mẫu đèn có kích thước tấm pin, công suất và thời gian sáng khác nhau ạ. Mình định lắp ở đâu, khoảng bao nhiêu mét vuông để em gửi đúng thông số mẫu hợp với nhà mình nha?",
+      "mode": "guided",
+      "aiInstruction": "Trả lời thân thiện, không bịa thông số (công suất, diện tích, số giờ sáng). Hỏi chỗ lắp và diện tích để gửi đúng thông số. Tối đa 3 câu."
+    },
+    {
+      "name": "Hỏi bảo hành (trước khi mua)",
+      "keywords": "bảo hành bao lâu, bảo hành mấy năm, bảo hành thế nào, bảo hành như nào, có bảo hành, bảo hành ra sao, bh bao lâu, bh mấy năm",
+      "content": "Dạ đèn bên em đều có bảo hành ạ {ten}. Mình đang xem mẫu nào để em gửi rõ thời gian và cách bảo hành của mẫu đó cho mình nha? Mình nhắn Page giúp em một tin ạ.",
+      "mode": "guided",
+      "aiInstruction": "Trấn an nhẹ nhàng, không nêu số năm bảo hành hay điều kiện cụ thể. Hỏi khách đang xem mẫu nào. Tối đa 3 câu."
+    },
+    {
+      "name": "Phản ánh lỗi – xin lỗi và hỗ trợ",
+      "keywords": "bị hỏng, hỏng rồi, đèn hỏng, bị hư, hư rồi, bị lỗi, lỗi rồi, không sáng, ko sáng, k sáng, hông sáng, chẳng sáng, chập chờn, sáng yếu, đèn yếu, mau hết pin, nhanh hết pin, không lên đèn, bảo hành, đổi trả, lừa đảo, không như quảng cáo, ko như quảng cáo, hàng dỏm, hàng rởm, tệ quá, kém quá",
+      "content": "Dạ em rất xin lỗi vì đèn làm phiền {ten} ạ. Mình nhắn Page giúp em ảnh đèn và thông tin đơn hàng nha, em kiểm tra và hỗ trợ mình sớm nhất có thể ạ.",
+      "mode": "exact",
+      "aiInstruction": ""
+    },
+    {
+      "name": "Hỏi khuyến mãi",
+      "keywords": "khuyến mãi, khuyến mại, km, giảm giá, sale, ưu đãi, có quà, quà tặng, tết có giảm, voucher, mã giảm",
+      "content": "Dạ {ten} hỏi đúng lúc nè, ưu đãi bên em tùy từng đợt và từng mẫu ạ. Mình nhắn Page để em báo chương trình đang áp dụng và xem mẫu nào hợp với nhà mình nha.",
+      "mode": "guided",
+      "aiInstruction": "Vui vẻ, không nêu mức giảm, giá hay thời hạn khuyến mãi cụ thể. Mời khách nhắn tin để biết chương trình đang áp dụng. Tối đa 3 câu."
+    },
+    {
+      "name": "Hỏi khu vực / lắp đặt tận nơi",
+      "keywords": "ở đâu, địa chỉ, cửa hàng, showroom, khu vực, có lắp tận nơi, lắp tận nhà, lắp tận nơi, có thợ lắp, lắp giúp, giao tỉnh, ở tỉnh, ngoài tỉnh, miền bắc, miền nam, miền trung",
+      "content": "Dạ {ten} ở khu vực nào ạ? Mình nhắn Page giúp em địa chỉ nha, em xem cách giao hàng và hỗ trợ lắp đặt phù hợp cho mình.",
+      "mode": "guided",
+      "aiInstruction": "Thân thiện, không bịa địa chỉ cửa hàng hay khu vực giao hàng. Hỏi khách ở khu vực nào. Tối đa 2-3 câu."
+    },
+    {
+      "name": "Mẫu chung (chỉ dùng khi chọn \"Chỉ theo mẫu\")",
+      "keywords": "",
+      "content": "Cảm ơn {ten} đã ghé Page nha 😊 Mình cần em tư vấn gì về đèn năng lượng mặt trời cứ hỏi em nhé!",
+      "mode": "guided",
+      "aiInstruction": "Cảm ơn thân mật và mời khách cứ hỏi. Không chào hàng. Tối đa 2 câu."
+    }
+  ]
+}

@@ -20,8 +20,11 @@ const router = express.Router();
 const leadUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 
 function sendError(res, label, error) {
-  const status = error.status || (error.response ? 502 : 500);
-  const message = error.status ? error.message : errorText(error);
+  // Lỗi từ Facebook / AI (axios bản mới cũng gắn error.status): trả 502 kèm lý do thật thay vì "Request failed with status code ..."
+  const upstream = Boolean(error.isAxiosError || error.response);
+  const own = Boolean(error.status) && !upstream;
+  const status = own ? error.status : (upstream ? 502 : 500);
+  const message = own ? error.message : errorText(error);
   if (status >= 500) console.error(`[CommentAI ${label}]`, message);
   return res.status(status).json({ success: false, message });
 }
@@ -104,6 +107,7 @@ router.put('/settings', handle('Settings Save', async (req, res) => {
     shop: b.shop,
     vars: b.vars,
     negativeAction: b.negativeAction,
+    replyDelayMinutes: b.replyDelayMinutes,
     facebookSources
   }, actor(req).name);
   let webhookNote = null;
@@ -137,7 +141,7 @@ router.post('/subscribe', handle('Subscribe', async (req, res) => {
   res.json({ success: true, message: 'Đã đăng ký webhook cho Fanpage.' });
 }));
 
-// Quét ngay (nút "Làm mới" và trang Hoạt động tự quét): mỗi Page tối đa 1 lần / 20 giây để tránh bị Facebook giới hạn
+// Quét ngay (nút "Làm mới" và trang Hoạt động tự quét 10 giây/lần): mỗi Page tối đa 1 lần / 8 giây để tránh bị Facebook giới hạn
 router.post('/scan', handle('Scan', async (req, res) => {
   const result = await service.pollPage(req.pageId, { manual: true });
   res.json({ success: true, count: result?.count || 0, skipped: Boolean(result?.skipped), reason: result?.reason || null });
@@ -306,6 +310,40 @@ router.delete('/leads/:id', handle('Lead Delete', async (req, res) => {
 // ═══ NHẬT KÝ + CHẨN ĐOÁN ═══
 router.get('/logs', handle('Logs', async (req, res) => {
   res.json({ success: true, logs: await service.listLogs(req.pageId, { group: req.query.group === 'all' ? 'all' : 'activity', limit: req.query.limit }) });
+}));
+
+const logId = (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) {
+    res.status(400).json({ success: false, message: 'Dòng hoạt động không hợp lệ.' });
+    return null;
+  }
+  return id;
+};
+
+// Chủ Page tự trả lời bình luận ngay trong tool (đăng dưới tên Page)
+router.post('/logs/:id/reply', handle('Logs Manual Reply', async (req, res) => {
+  const id = logId(req, res);
+  if (!id) return;
+  const log = await service.manualReply(req.pageId, id, req.body?.message, actor(req).name);
+  res.json({ success: true, log, message: 'Đã gửi câu trả lời lên Facebook.' });
+}));
+
+// AI soạn sẵn câu trả lời (không đăng) để chủ Page xem, sửa rồi gửi
+router.post('/logs/:id/draft', handle('Logs Draft', async (req, res) => {
+  const id = logId(req, res);
+  if (!id) return;
+  res.json({ success: true, ...(await service.draftReplyForLog(req.pageId, id)) });
+}));
+
+// Bình luận đang chờ chủ Page: 'now' = để tool trả lời ngay, 'cancel' = không tự trả lời bình luận này
+router.post('/logs/:id/waiting', handle('Logs Waiting', async (req, res) => {
+  const id = logId(req, res);
+  if (!id) return;
+  const action = String(req.body?.action || '');
+  if (!['now', 'cancel'].includes(action)) return res.status(400).json({ success: false, message: 'Thao tác không hợp lệ.' });
+  const log = await service.resolveWaiting(req.pageId, id, action);
+  res.json({ success: true, log, message: action === 'cancel' ? 'Tool sẽ không tự trả lời bình luận này.' : 'Đã xử lý bình luận.' });
 }));
 
 router.delete('/logs/:id', handle('Logs Delete', async (req, res) => {

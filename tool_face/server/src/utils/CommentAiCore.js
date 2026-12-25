@@ -117,6 +117,12 @@ function normalizeRules(saved) {
 // trên Facebook, reply = vẫn trả lời nhã nhặn
 const NEGATIVE_ACTIONS = ['skip', 'hide', 'reply'];
 const normalizeNegativeAction = (value) => (NEGATIVE_ACTIONS.includes(value) ? value : 'skip');
+// Số phút tool chờ để chủ Page tự trả lời trước; 0 = trả lời ngay
+const MAX_REPLY_DELAY_MINUTES = 120;
+function normalizeReplyDelay(value) {
+  const minutes = Number.parseInt(value, 10);
+  return Number.isFinite(minutes) ? Math.min(Math.max(minutes, 0), MAX_REPLY_DELAY_MINUTES) : 0;
+}
 
 function mapSettings(pageId, row) {
   return {
@@ -132,15 +138,33 @@ function mapSettings(pageId, row) {
     vars: cleanVars(parseJson(row?.vars_json, {})),
     facebookSources: parseJson(row?.facebook_sources_json, {}),
     negativeAction: normalizeNegativeAction(row?.negative_action),
+    replyDelayMinutes: normalizeReplyDelay(row?.reply_delay_minutes),
     leadRules: normalizeRules(parseJson(row?.lead_rules_json, null)),
     pollSince: row?.poll_since || null,
+    // Mốc bắt đầu tự trả lời: bình luận đăng TRƯỚC mốc này không bao giờ được tool tự trả lời
+    replySince: toIsoOrNull(row?.reply_since),
     lastSuggestAt: row?.last_suggest_at || null
   };
 }
 
+function toIsoOrNull(value) {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
 async function getPageSettings(pageId) {
   const result = await exec('SELECT * FROM dbo.CommentAiPageSettings WHERE page_id = @pageId', [PAGE(pageId)]);
-  return mapSettings(pageId, result.recordset[0]);
+  const row = result.recordset[0];
+  // Page đã bật tự trả lời từ trước khi có mốc bắt đầu (bản cũ): lấy "bây giờ" làm mốc một lần,
+  // để bình luận cũ không bị trả lời ngược.
+  if (row && (row.ai_enabled || row.only_templates) && !row.reply_since) {
+    const now = new Date();
+    await exec('UPDATE dbo.CommentAiPageSettings SET reply_since=@now WHERE page_id=@pageId AND reply_since IS NULL', [PAGE(pageId), ['now', sql.DateTime2, now]]);
+    const again = await exec('SELECT reply_since FROM dbo.CommentAiPageSettings WHERE page_id = @pageId', [PAGE(pageId)]);
+    row.reply_since = again.recordset[0]?.reply_since || now;
+  }
+  return mapSettings(pageId, row);
 }
 
 async function savePageSettings(pageId, patch, by) {
@@ -154,6 +178,7 @@ async function savePageSettings(pageId, patch, by) {
     vars: patch.vars === undefined ? current.vars : cleanVars(patch.vars),
     facebookSources: patch.facebookSources === undefined ? current.facebookSources : patch.facebookSources,
     negativeAction: patch.negativeAction === undefined ? current.negativeAction : normalizeNegativeAction(patch.negativeAction),
+    replyDelayMinutes: patch.replyDelayMinutes === undefined ? current.replyDelayMinutes : normalizeReplyDelay(patch.replyDelayMinutes),
     leadRules: patch.leadRules === undefined ? current.leadRules : patch.leadRules
   };
   const now = new Date();
@@ -161,11 +186,11 @@ async function savePageSettings(pageId, patch, by) {
     UPDATE dbo.CommentAiPageSettings
        SET ai_enabled=@ai, require_approval=@ra, only_templates=@ot, tone=@tone, shop_info=@shop,
            vars_json=@vars, lead_rules_json=@rules, facebook_sources_json=@facebookSources,
-           negative_action=@negativeAction, updated_by=@by, updated_at=@now
+           negative_action=@negativeAction, reply_delay_minutes=@replyDelay, updated_by=@by, updated_at=@now
      WHERE page_id=@pageId;
     IF @@ROWCOUNT = 0
-      INSERT INTO dbo.CommentAiPageSettings (page_id, ai_enabled, require_approval, only_templates, tone, shop_info, vars_json, lead_rules_json, facebook_sources_json, negative_action, updated_by, updated_at)
-      VALUES (@pageId, @ai, @ra, @ot, @tone, @shop, @vars, @rules, @facebookSources, @negativeAction, @by, @now)
+      INSERT INTO dbo.CommentAiPageSettings (page_id, ai_enabled, require_approval, only_templates, tone, shop_info, vars_json, lead_rules_json, facebook_sources_json, negative_action, reply_delay_minutes, updated_by, updated_at)
+      VALUES (@pageId, @ai, @ra, @ot, @tone, @shop, @vars, @rules, @facebookSources, @negativeAction, @replyDelay, @by, @now)
   `, [
     PAGE(pageId),
     ['ai', sql.Bit, next.aiEnabled],
@@ -177,14 +202,16 @@ async function savePageSettings(pageId, patch, by) {
     ['rules', MAXT(), JSON.stringify(next.leadRules)],
     ['facebookSources', MAXT(), JSON.stringify(next.facebookSources || {})],
     ['negativeAction', sql.VarChar(20), next.negativeAction],
+    ['replyDelay', sql.Int, next.replyDelayMinutes],
     ['by', sql.NVarChar(120), String(by || '')],
     ['now', sql.DateTime2, now]
   ]);
   const wasReplyEnabled = current.aiEnabled || current.onlyTemplates;
   const isReplyEnabled = next.aiEnabled || next.onlyTemplates;
-  // Bật chế độ trả lời: chỉ xử lý bình luận từ thời điểm này, không trả lời ngược bình luận cũ.
+  // Bật chế độ trả lời: chỉ xử lý bình luận đăng từ thời điểm này, không trả lời ngược bình luận cũ.
+  // Tắt rồi bật lại cũng đặt mốc mới — bình luận đến trong lúc tắt không bị trả lời bù.
   if (isReplyEnabled && !wasReplyEnabled) {
-    await exec('UPDATE dbo.CommentAiPageSettings SET poll_since=@now WHERE page_id=@pageId', [PAGE(pageId), ['now', sql.DateTime2, now]]);
+    await exec('UPDATE dbo.CommentAiPageSettings SET poll_since=@now, reply_since=@now WHERE page_id=@pageId', [PAGE(pageId), ['now', sql.DateTime2, now]]);
   }
   return getPageSettings(pageId);
 }
@@ -226,8 +253,10 @@ module.exports = {
   fillTemplate,
   getPageSettings,
   NEGATIVE_ACTIONS,
+  MAX_REPLY_DELAY_MINUTES,
   isDuplicateError,
   mapSettings,
+  normalizeReplyDelay,
   maskSecrets,
   normVi,
   normalizeRules,

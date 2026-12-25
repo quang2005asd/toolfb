@@ -171,7 +171,7 @@ test('Lỗi AI tạm thời được tự thử lại sau 2 phút; lỗi trong l
   assert.ok(aiCalls >= 3);
 });
 
-test('Quét: chỉ đọc bình luận của bài có hoạt động mới; quét tay giới hạn 20 giây; trả về số bình luận mới', async (t) => {
+test('Quét: chỉ đọc bình luận của bài có hoạt động mới; quét tay giới hạn 8 giây; trả về số bình luận mới', async (t) => {
   const pageId = 'flow-page-4';
   await preparePage(pageId, { aiEnabled: true });
   await core.exec('UPDATE dbo.CommentAiPageSettings SET poll_since=@since WHERE page_id=@pageId', [

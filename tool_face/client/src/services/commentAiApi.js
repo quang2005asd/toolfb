@@ -54,6 +54,9 @@ export const commentAiApi = {
   listLogs: async (pageId, params) => (await api.get('/logs', q(pageId, params))).data,
   deleteLog: async (pageId, id, action = 'reply') => (await api.delete(`/logs/${id}`, { ...q(pageId), data: { action } })).data,
   deleteLogs: async (pageId, ids, action = 'reply') => (await api.post('/logs/delete-bulk', { ids, action }, q(pageId))).data,
+  replyLog: async (pageId, id, message) => (await api.post(`/logs/${id}/reply`, { message }, { ...q(pageId), timeout: 30000 })).data,
+  draftLogReply: async (pageId, id) => (await api.post(`/logs/${id}/draft`, {}, { ...q(pageId), timeout: 60000 })).data,
+  resolveWaiting: async (pageId, id, action) => (await api.post(`/logs/${id}/waiting`, { action }, { ...q(pageId), timeout: 60000 })).data,
 
   diagnostics: async (pageId, full) => (await api.get('/diagnostics', { ...q(pageId, full ? { full: 1 } : {}), timeout: 90000 })).data
 };

@@ -19,11 +19,13 @@ const SUBS = {
   'Cài đặt': [['/comment-ai/settings', 'Giọng điệu và thử trả lời'], ['/comment-ai/diagnostics', 'Kiểm tra hệ thống']]
 };
 const MODES = [
-  { id: 'off', title: 'Tắt', desc: 'Không tự trả lời. Bình luận vẫn được ghi lại.', patch: { aiEnabled: false, onlyTemplates: false } },
+  { id: 'off', title: 'Tắt', desc: 'Không tự trả lời. Bình luận vẫn hiện ở mục Hoạt động để bạn tự trả lời.', patch: { aiEnabled: false, onlyTemplates: false } },
   { id: 'tpl', title: 'Chỉ theo mẫu của tôi', desc: 'Khớp từ khóa thì trả lời bằng mẫu; mẫu không có từ khóa dùng cho bình luận còn lại. Không bao giờ gọi AI.', patch: { aiEnabled: false, onlyTemplates: true } },
   { id: 'ai', title: 'AI tự trả lời', desc: 'Ưu tiên mẫu. Không có mẫu thì AI soạn câu trả lời.', patch: { aiEnabled: true, onlyTemplates: false } }
 ];
 const modeOf = (s) => (s.aiEnabled ? 'ai' : s.onlyTemplates ? 'tpl' : 'off');
+// Thời gian tool chờ để chủ Page tự trả lời trước (phút)
+const DELAYS = [[0, 'Không chờ, trả lời ngay'], [2, 'Chờ 2 phút'], [5, 'Chờ 5 phút'], [10, 'Chờ 10 phút'], [15, 'Chờ 15 phút'], [30, 'Chờ 30 phút'], [60, 'Chờ 1 giờ']];
 export const MODE_EVENT = 'commentAiMode';
 const STORAGE_KEY = 'commentAiPageId';
 
@@ -46,7 +48,9 @@ function ModeBar({ pageId }) {
     setSettings(next);
     setNote(null);
     try {
-      await commentAiApi.saveSettings(pageId, next);
+      const res = await commentAiApi.saveSettings(pageId, next);
+      // Lấy lại từ máy chủ: bật tự trả lời thì có mốc bắt đầu mới
+      if (res?.settings) setSettings(res.settings);
       window.dispatchEvent(new CustomEvent(MODE_EVENT, { detail: mode.patch }));
       setNote({ type: 'success', text: 'Đã lưu cách trả lời.' });
     } catch (err) {
@@ -55,8 +59,25 @@ function ModeBar({ pageId }) {
     }
   };
 
+  const saveDelay = async (minutes) => {
+    const prev = settings;
+    const next = { ...settings, replyDelayMinutes: minutes };
+    setSettings(next);
+    setNote(null);
+    try {
+      const res = await commentAiApi.saveSettings(pageId, next);
+      if (res?.settings) setSettings(res.settings);
+      setNote({ type: 'success', text: minutes ? 'Đã lưu. Tool sẽ chờ bạn trả lời trước, hết thời gian mới tự trả lời.' : 'Đã lưu. Tool sẽ trả lời ngay khi có bình luận.' });
+    } catch (err) {
+      setSettings(prev);
+      setNote({ type: 'error', text: apiMessage(err, 'Không lưu được thời gian chờ.') });
+    }
+  };
+
   if (!settings) return null;
   const current = modeOf(settings);
+  const delay = Number(settings.replyDelayMinutes) || 0;
+  const delayOptions = DELAYS.some(([value]) => value === delay) ? DELAYS : [...DELAYS, [delay, `Chờ ${delay} phút`]];
   const label = current === 'off' ? 'Đang tắt' : current === 'tpl' ? 'Đang bật · Trả lời theo mẫu' : 'Đang bật · AI tự trả lời';
   return (
     <section className="panel" style={{ marginBottom: 16 }}>
@@ -80,6 +101,20 @@ function ModeBar({ pageId }) {
             </button>
           ))}
         </div>
+        {current !== 'off' && (
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', marginTop: 12 }}>
+            <label className="field-label" htmlFor="comment-ai-delay" style={{ margin: 0 }}>Cho tôi trả lời trước</label>
+            <select id="comment-ai-delay" className="field" style={{ width: 'auto' }} value={delay} onChange={(e) => saveDelay(Number(e.target.value))}>
+              {delayOptions.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+            <small className="muted" style={{ flex: '1 1 260px' }}>Trong thời gian chờ, bạn tự trả lời ở mục Hoạt động hoặc trên Facebook thì tool bỏ qua bình luận đó; hết giờ mà bạn chưa trả lời thì tool mới trả lời.</small>
+          </div>
+        )}
+        {current !== 'off' && settings.replySince && (
+          <small className="muted" style={{ display: 'block', marginTop: 8 }}>
+            Chỉ tự trả lời bình luận đăng từ {formatTime(settings.replySince)} trở đi. Bình luận cũ hơn không bao giờ được tự trả lời, vẫn hiện ở mục Hoạt động để bạn tự trả lời nếu muốn.
+          </small>
+        )}
         {note && <small style={{ display: 'block', marginTop: 8, color: note.type === 'error' ? '#ef4444' : '#10b981' }}>{note.text}</small>}
       </div>
     </section>

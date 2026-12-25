@@ -22,6 +22,8 @@ const STATEMENTS = [
        lead_rules_json nvarchar(max) NULL,
        poll_since datetime2 NULL,
        last_suggest_at datetime2 NULL,
+       reply_delay_minutes int NULL,
+       reply_since datetime2 NULL,
        updated_by nvarchar(120) NULL,
        updated_at datetime2 NULL
      );
@@ -67,6 +69,8 @@ const STATEMENTS = [
        template_id int NULL,
        template_name nvarchar(120) NULL,
        post_context_available bit NULL,
+       replied_by nvarchar(120) NULL,
+       comment_created_at datetime2 NULL,
        created_at datetime2 NULL
      );
      CREATE INDEX IX_CommentAiLogs_page_created ON dbo.CommentAiLogs(page_id, created_at DESC);
@@ -74,6 +78,10 @@ const STATEMENTS = [
    END`,
   `IF COL_LENGTH(N'dbo.CommentAiLogs', N'post_context_available') IS NULL
      ALTER TABLE dbo.CommentAiLogs ADD post_context_available bit NULL;`,
+  `IF COL_LENGTH(N'dbo.CommentAiLogs', N'replied_by') IS NULL
+     ALTER TABLE dbo.CommentAiLogs ADD replied_by nvarchar(120) NULL;`,
+  `IF COL_LENGTH(N'dbo.CommentAiLogs', N'comment_created_at') IS NULL
+     ALTER TABLE dbo.CommentAiLogs ADD comment_created_at datetime2 NULL;`,
   `IF COL_LENGTH(N'dbo.CommentAiTemplates', N'ai_instruction') IS NULL
      ALTER TABLE dbo.CommentAiTemplates ADD ai_instruction nvarchar(max) NULL;
    IF COL_LENGTH(N'dbo.CommentAiTemplates', N'vars_json') IS NULL
@@ -190,6 +198,10 @@ const STATEMENTS = [
      ALTER TABLE dbo.CommentAiPageSettings ADD facebook_sources_json nvarchar(max) NULL;`,
   `IF COL_LENGTH(N'dbo.CommentAiPageSettings', N'negative_action') IS NULL
      ALTER TABLE dbo.CommentAiPageSettings ADD negative_action varchar(20) NULL;`,
+  `IF COL_LENGTH(N'dbo.CommentAiPageSettings', N'reply_delay_minutes') IS NULL
+     ALTER TABLE dbo.CommentAiPageSettings ADD reply_delay_minutes int NULL;`,
+  `IF COL_LENGTH(N'dbo.CommentAiPageSettings', N'reply_since') IS NULL
+     ALTER TABLE dbo.CommentAiPageSettings ADD reply_since datetime2 NULL;`,
   `IF COL_LENGTH(N'dbo.CommentAiLogs', N'reply_comment_id') IS NULL
      ALTER TABLE dbo.CommentAiLogs ADD reply_comment_id varchar(100) NULL;`,
   `IF OBJECT_ID(N'dbo.CommentAiSuggestions', N'U') IS NULL
@@ -227,6 +239,8 @@ const SQLITE_STATEMENTS = [
     lead_rules_json TEXT,
     poll_since TEXT,
     last_suggest_at TEXT,
+    reply_delay_minutes INTEGER,
+    reply_since TEXT,
     updated_by TEXT,
     updated_at TEXT
   )`,
@@ -265,6 +279,8 @@ const SQLITE_STATEMENTS = [
     template_id INTEGER,
     template_name TEXT,
     post_context_available INTEGER,
+    replied_by TEXT,
+    comment_created_at TEXT,
     created_at TEXT
   )`,
   `CREATE TABLE IF NOT EXISTS CommentAiCustomers (
@@ -384,6 +400,12 @@ async function ensureCommentAiSchema() {
         if (!existingSettingColumns.has('negative_action')) {
           await pool.request().query('ALTER TABLE CommentAiPageSettings ADD COLUMN negative_action TEXT');
         }
+        if (!existingSettingColumns.has('reply_delay_minutes')) {
+          await pool.request().query('ALTER TABLE CommentAiPageSettings ADD COLUMN reply_delay_minutes INTEGER');
+        }
+        if (!existingSettingColumns.has('reply_since')) {
+          await pool.request().query('ALTER TABLE CommentAiPageSettings ADD COLUMN reply_since TEXT');
+        }
         const logColumns = await pool.request().query("SELECT name FROM pragma_table_info('CommentAiLogs')");
         const existingLogColumns = new Set(logColumns.recordset.map((column) => column.name));
         if (!existingLogColumns.has('reply_comment_id')) {
@@ -391,6 +413,12 @@ async function ensureCommentAiSchema() {
         }
         if (!existingLogColumns.has('post_context_available')) {
           await pool.request().query('ALTER TABLE CommentAiLogs ADD COLUMN post_context_available INTEGER');
+        }
+        if (!existingLogColumns.has('replied_by')) {
+          await pool.request().query('ALTER TABLE CommentAiLogs ADD COLUMN replied_by TEXT');
+        }
+        if (!existingLogColumns.has('comment_created_at')) {
+          await pool.request().query('ALTER TABLE CommentAiLogs ADD COLUMN comment_created_at TEXT');
         }
         const templateColumns = await pool.request().query("SELECT name FROM pragma_table_info('CommentAiTemplates')");
         const existingTemplateColumns = new Set(templateColumns.recordset.map((column) => column.name));
