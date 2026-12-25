@@ -7668,6 +7668,22 @@ a.profile-avatar { text-decoration: none; }
 .um-form { display: grid; gap: 16px; }
 .um-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .um-form-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+/* Ô mật khẩu có nút xem / ẩn (trang Thành viên) */
+.um-password { position: relative; }
+.um-password .field { padding-right: 44px; }
+.um-password-eye {
+  position: absolute; top: 50%; right: 6px; transform: translateY(-50%);
+  width: 32px; height: 32px; display: grid; place-items: center;
+  border: 0; border-radius: 8px; background: transparent; color: #64748b; cursor: pointer;
+}
+.um-password-eye:hover, .um-password-eye:focus-visible { background: rgba(100, 116, 139, 0.12); color: #0f172a; outline: none; }
+[data-theme="dark"] .um-password-eye:hover, body.dark-mode .um-password-eye:hover,
+[data-theme="dark"] .um-password-eye:focus-visible, body.dark-mode .um-password-eye:focus-visible { background: rgba(255, 255, 255, 0.08); color: #e2e8f0; }
+.um-password-block { display: grid; gap: 10px; }
+.um-password-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+.um-password-tools .button { padding: 7px 12px; font-size: 13px; gap: 6px; }
+.um-password-section { display: grid; gap: 12px; padding-top: 14px; border-top: 1px solid rgba(148, 163, 184, 0.25); }
+.um-section-title { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 14px; margin-bottom: 4px; }
 
 .um-role-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
 .um-role-card {

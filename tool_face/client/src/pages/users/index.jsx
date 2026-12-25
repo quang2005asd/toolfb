@@ -2,8 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
+  Copy,
   Crown,
+  Eye,
+  EyeOff,
   KeyRound,
   Lock,
   LockOpen,
@@ -12,6 +16,7 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Shuffle,
   Trash2,
   UserRound,
   UsersRound,
@@ -27,6 +32,80 @@ const EMPTY_FORM = { username: '', email: '', displayName: '', password: '', con
 
 function errorText(err, fallback) {
   return err.response?.data?.message || err.message || fallback;
+}
+
+// Bỏ các ký tự dễ nhầm (0/O, 1/l/I) để đọc mật khẩu cho người khác không bị sai
+const PASSWORD_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+function generatePassword(length = 12) {
+  const values = new Uint32Array(length);
+  for (;;) {
+    window.crypto.getRandomValues(values);
+    const value = Array.from(values, (n) => PASSWORD_CHARS[n % PASSWORD_CHARS.length]).join('');
+    if (/[A-Za-z]/.test(value) && /\d/.test(value)) return value;
+  }
+}
+
+function PasswordField({ id, label, value, onChange, visible, onToggle, required, placeholder }) {
+  return (
+    <div>
+      <label className="field-label" htmlFor={id}>{label}</label>
+      <div className="um-password">
+        <input
+          id={id}
+          type={visible ? 'text' : 'password'}
+          className="field"
+          value={value}
+          onChange={onChange}
+          placeholder={placeholder}
+          autoComplete="new-password"
+          spellCheck={false}
+          required={required}
+        />
+        <button type="button" className="um-password-eye" onClick={onToggle} aria-label={visible ? 'Ẩn mật khẩu' : 'Xem mật khẩu'} title={visible ? 'Ẩn mật khẩu' : 'Xem mật khẩu'}>
+          {visible ? <EyeOff size={15} /> : <Eye size={15} />}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// Mật khẩu + xác nhận, có nút xem mật khẩu, tạo mật khẩu ngẫu nhiên và sao chép để gửi cho thành viên
+function PasswordInputs({ idPrefix, password, confirmPassword, onChange, required, passwordLabel, confirmLabel }) {
+  const [visible, setVisible] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const toggle = () => setVisible((value) => !value);
+
+  const generate = () => {
+    const value = generatePassword();
+    onChange({ password: value, confirmPassword: value });
+    setVisible(true);
+    setCopied(false);
+  };
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(password);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setVisible(true);
+    }
+  };
+
+  return (
+    <div className="um-password-block">
+      <PasswordField id={`${idPrefix}-password`} label={passwordLabel} value={password} onChange={(e) => onChange({ password: e.target.value })} visible={visible} onToggle={toggle} required={required} placeholder="Tối thiểu 8 ký tự, có chữ và số" />
+      <PasswordField id={`${idPrefix}-confirm`} label={confirmLabel} value={confirmPassword} onChange={(e) => onChange({ confirmPassword: e.target.value })} visible={visible} onToggle={toggle} required={required} placeholder="Nhập lại mật khẩu" />
+      <div className="um-password-tools">
+        <button type="button" className="button button-secondary" onClick={generate}>
+          <Shuffle size={14} /> Tạo mật khẩu ngẫu nhiên
+        </button>
+        <button type="button" className="button button-secondary" onClick={copy} disabled={!password}>
+          {copied ? <Check size={14} /> : <Copy size={14} />} {copied ? 'Đã sao chép' : 'Sao chép mật khẩu'}
+        </button>
+      </div>
+    </div>
+  );
 }
 
 function Modal({ title, subtitle, onClose, children }) {
@@ -62,14 +141,17 @@ function UserFormModal({ mode, target, assignable, onClose, onSaved }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const set = (key) => (event) => setForm((prev) => ({ ...prev, [key]: event.target.value }));
+  const setPasswords = (values) => setForm((prev) => ({ ...prev, ...values }));
 
   // Vai trò hiện tại luôn có trong danh sách để select hiển thị đúng
   const roleOptions = isCreate || assignable.includes(target.role) ? assignable : [target.role, ...assignable];
+  // Khi chỉnh sửa: mật khẩu không bắt buộc, để trống = giữ mật khẩu cũ
+  const changingPassword = isCreate || form.password !== '' || form.confirmPassword !== '';
 
   const handleSubmit = async (event) => {
     event.preventDefault();
     setError('');
-    if (isCreate && form.password !== form.confirmPassword) {
+    if (changingPassword && form.password !== form.confirmPassword) {
       setError('Mật khẩu xác nhận không khớp.');
       return;
     }
@@ -92,7 +174,8 @@ function UserFormModal({ mode, target, assignable, onClose, onSaved }) {
           displayName: form.displayName.trim(),
           email: form.email.trim(),
           role: form.role,
-          status: form.status
+          status: form.status,
+          ...(changingPassword ? { password: form.password, confirmPassword: form.confirmPassword } : {})
         });
       onSaved(res.message);
     } catch (err) {
@@ -105,7 +188,7 @@ function UserFormModal({ mode, target, assignable, onClose, onSaved }) {
   return (
     <Modal
       title={isCreate ? 'Tạo tài khoản mới' : `Chỉnh sửa @${target.username}`}
-      subtitle={isCreate ? 'Tài khoản được tạo sẽ đăng nhập được ngay.' : 'Thay đổi vai trò và trạng thái có hiệu lực ngay lập tức.'}
+      subtitle={isCreate ? 'Tài khoản được tạo sẽ đăng nhập được ngay.' : 'Thay đổi có hiệu lực ngay lập tức.'}
       onClose={onClose}
     >
       <form className="panel-body um-form" onSubmit={handleSubmit}>
@@ -133,16 +216,15 @@ function UserFormModal({ mode, target, assignable, onClose, onSaved }) {
           <input id="um-email" type="email" className="field" value={form.email} onChange={set('email')} placeholder="ten@gmail.com" required />
         </div>
         {isCreate && (
-          <div className="um-grid-2">
-            <div>
-              <label className="field-label" htmlFor="um-password">Mật khẩu *</label>
-              <input id="um-password" type="password" className="field" value={form.password} onChange={set('password')} placeholder="Tối thiểu 8 ký tự, có chữ và số" autoComplete="new-password" required />
-            </div>
-            <div>
-              <label className="field-label" htmlFor="um-confirm">Xác nhận mật khẩu *</label>
-              <input id="um-confirm" type="password" className="field" value={form.confirmPassword} onChange={set('confirmPassword')} autoComplete="new-password" required />
-            </div>
-          </div>
+          <PasswordInputs
+            idPrefix="um"
+            password={form.password}
+            confirmPassword={form.confirmPassword}
+            onChange={setPasswords}
+            required
+            passwordLabel="Mật khẩu *"
+            confirmLabel="Xác nhận mật khẩu *"
+          />
         )}
         <div className={isCreate ? '' : 'um-grid-2'}>
           <div>
@@ -161,6 +243,25 @@ function UserFormModal({ mode, target, assignable, onClose, onSaved }) {
             </div>
           )}
         </div>
+        {!isCreate && (
+          <div className="um-password-section">
+            <div>
+              <div className="um-section-title"><KeyRound size={14} /> Đổi mật khẩu</div>
+              <small className="muted">
+                Mật khẩu hiện tại được mã hóa một chiều nên không ai xem lại được, kể cả Admin. Nhập mật khẩu mới để đổi, để trống nếu giữ nguyên.
+              </small>
+            </div>
+            <PasswordInputs
+              idPrefix="um-edit"
+              password={form.password}
+              confirmPassword={form.confirmPassword}
+              onChange={setPasswords}
+              required={changingPassword}
+              passwordLabel="Mật khẩu mới"
+              confirmLabel="Xác nhận mật khẩu mới"
+            />
+          </div>
+        )}
         <div className="um-form-actions">
           <button type="button" className="button button-secondary" onClick={onClose} disabled={saving}>Hủy</button>
           <button type="submit" className="button button-primary" disabled={saving}>
@@ -200,14 +301,18 @@ function ResetPasswordModal({ target, onClose, onSaved }) {
     <Modal title={`Đặt lại mật khẩu @${target.username}`} subtitle="Người dùng sẽ đăng nhập bằng mật khẩu mới này." onClose={onClose}>
       <form className="panel-body um-form" onSubmit={handleSubmit}>
         {error && <div className="notice um-notice-error"><AlertCircle size={15} /> {error}</div>}
-        <div>
-          <label className="field-label" htmlFor="um-new-password">Mật khẩu mới</label>
-          <input id="um-new-password" type="password" className="field" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Tối thiểu 8 ký tự, có chữ và số" autoComplete="new-password" required />
-        </div>
-        <div>
-          <label className="field-label" htmlFor="um-new-confirm">Xác nhận mật khẩu mới</label>
-          <input id="um-new-confirm" type="password" className="field" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} autoComplete="new-password" required />
-        </div>
+        <PasswordInputs
+          idPrefix="um-new"
+          password={password}
+          confirmPassword={confirmPassword}
+          onChange={(values) => {
+            if (values.password !== undefined) setPassword(values.password);
+            if (values.confirmPassword !== undefined) setConfirmPassword(values.confirmPassword);
+          }}
+          required
+          passwordLabel="Mật khẩu mới"
+          confirmLabel="Xác nhận mật khẩu mới"
+        />
         <div className="um-form-actions">
           <button type="button" className="button button-secondary" onClick={onClose} disabled={saving}>Hủy</button>
           <button type="submit" className="button button-primary" disabled={saving}>{saving ? 'Đang lưu…' : 'Đặt lại mật khẩu'}</button>

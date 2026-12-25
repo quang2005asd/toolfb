@@ -3317,5 +3317,11 @@
 "Đã gửi kết quả về Tool Social":"Result sent to Tool Social",
 "Quay lại tab Tool Social để xem kết quả. Bạn có thể đóng cửa sổ này.":"Go back to the Tool Social tab to see the result. You can close this window.",
 "Đăng ký · Tool Social":"Sign up · Tool Social",
-"Đăng nhập · Tool Social":"Sign in · Tool Social"
+"Đăng nhập · Tool Social":"Sign in · Tool Social",
+"Xem mật khẩu":"Show password",
+"Tạo mật khẩu ngẫu nhiên":"Generate random password",
+"Sao chép mật khẩu":"Copy password",
+"Thay đổi có hiệu lực ngay lập tức.":"Changes take effect immediately.",
+"Mật khẩu hiện tại được mã hóa một chiều nên không ai xem lại được, kể cả Admin. Nhập mật khẩu mới để đổi, để trống nếu giữ nguyên.":"The current password is stored with one-way encryption, so no one can view it, not even an Admin. Enter a new password to change it, or leave it blank to keep the current one.",
+"Nhập lại mật khẩu":"Re-enter password"
 }

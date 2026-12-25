@@ -543,8 +543,11 @@ async function createUserByActor(actor, { username, email, displayName, password
   }));
 }
 
-async function updateUserByActor(actor, targetId, { displayName, email, role, status }) {
+// password (tùy chọn): để trống = giữ mật khẩu cũ; có giá trị = đặt mật khẩu mới cùng lúc với các thông tin khác
+async function updateUserByActor(actor, targetId, { displayName, email, role, status, password, confirmPassword }) {
   const target = await getManageableTarget(actor, targetId);
+  const changePassword = typeof password === 'string' && password !== '';
+  if (changePassword) validateNewPassword(password, confirmPassword, { username: target.username });
 
   const nextDisplayName = displayName === undefined ? target.display_name : normalizeDisplayName(displayName, target.username);
   let nextEmail = target.email;
@@ -567,19 +570,22 @@ async function updateUserByActor(actor, targetId, { displayName, email, role, st
   }
 
   const pool = await getPool();
-  await pool.request()
+  const request = pool.request()
     .input('id', sql.Int, target.id)
     .input('displayName', sql.NVarChar(120), nextDisplayName)
     .input('email', sql.NVarChar(255), nextEmail)
     .input('role', sql.VarChar(20), nextRole)
     .input('status', sql.VarChar(20), nextStatus)
-    .input('now', sql.DateTime2, new Date())
-    .query(`
-      UPDATE dbo.AppUsers
-      SET display_name = @displayName, email = @email, role = @role, status = @status, updated_at = @now
-      WHERE id = @id
-    `);
-  return toPublicUser(await findUserById(target.id));
+    .input('now', sql.DateTime2, new Date());
+  // Chỉ ghi cột mật khẩu khi có mật khẩu mới (target không chứa password_hash)
+  if (changePassword) request.input('passwordHash', sql.NVarChar(255), hashPassword(password));
+  await request.query(`
+    UPDATE dbo.AppUsers
+    SET display_name = @displayName, email = @email, role = @role, status = @status,
+        ${changePassword ? 'password_hash = @passwordHash, ' : ''}updated_at = @now
+    WHERE id = @id
+  `);
+  return { ...toPublicUser(await findUserById(target.id)), passwordChanged: changePassword };
 }
 
 async function resetUserPasswordByActor(actor, targetId, { password, confirmPassword }) {

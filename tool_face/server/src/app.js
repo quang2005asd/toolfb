@@ -610,9 +610,12 @@ app.post('/api/users', requirePermission(PERMISSIONS.USERS_MANAGE), async (req, 
 
 app.patch('/api/users/:id', requirePermission(PERMISSIONS.USERS_MANAGE), async (req, res) => {
   try {
-    const { displayName, email, role, status } = req.body || {};
-    const user = await updateUserByActor(req.user, req.params.id, { displayName, email, role, status });
-    return res.json({ success: true, user, message: `Đã cập nhật tài khoản "${user.username}".` });
+    const { displayName, email, role, status, password, confirmPassword } = req.body || {};
+    const { passwordChanged, ...user } = await updateUserByActor(req.user, req.params.id, { displayName, email, role, status, password, confirmPassword });
+    const message = passwordChanged
+      ? `Đã cập nhật tài khoản "${user.username}" và đặt mật khẩu mới. Hãy gửi mật khẩu mới cho người dùng.`
+      : `Đã cập nhật tài khoản "${user.username}".`;
+    return res.json({ success: true, user, message });
   } catch (error) {
     return sendAppUserError(res, 'Update User Error', error);
   }
