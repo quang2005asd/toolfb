@@ -199,6 +199,51 @@ test('deleting a reply removes only the Page reply and keeps the customer commen
   }
 });
 
+test('hiding a customer comment is restricted to admin and manager roles', async () => {
+  const pageId = 'hide-permission-page';
+  await preparePageToken(pageId);
+  const id = await service.addLog(pageId, { commentId: 'customer-comment-hide', status: 'done' });
+  await assert.rejects(service.deleteLog(pageId, id, 'hide_comment', 'member'), /admin hoặc manager/);
+  const remaining = await core.exec('SELECT id FROM dbo.CommentAiLogs WHERE id=@id', [['id', sql.Int, id]]);
+  assert.equal(remaining.recordset.length, 1);
+});
+
+test('manager can hide the customer comment with the Facebook is_hidden action', async () => {
+  const pageId = 'hide-comment-page';
+  await preparePageToken(pageId);
+  const id = await service.addLog(pageId, { commentId: 'customer-comment-to-hide', status: 'done' });
+  const originalPost = axios.post;
+  axios.post = async (url, data) => {
+    assert.match(url, /customer-comment-to-hide$/);
+    assert.equal(data.is_hidden, true);
+    assert.equal(data.access_token, 'test-page-token');
+    return { data: { success: true } };
+  };
+  try {
+    assert.equal(await service.deleteLog(pageId, id, 'hide_comment', 'manager'), true);
+  } finally {
+    axios.post = originalPost;
+  }
+});
+
+test('bulk deletion processes all selected rows through the requested Facebook action', async () => {
+  const pageId = 'bulk-delete-page';
+  await preparePageToken(pageId);
+  const ids = await Promise.all(['reply-bulk-1', 'reply-bulk-2'].map((replyCommentId, index) => service.addLog(pageId, {
+    commentId: `customer-bulk-${index}`,
+    replyCommentId,
+    status: 'done'
+  })));
+  const originalDelete = axios.delete;
+  axios.delete = async () => ({ data: { success: true } });
+  try {
+    const result = await service.deleteLogs(pageId, ids, 'reply', 'member');
+    assert.deepEqual(result, { deleted: ids, failed: [] });
+  } finally {
+    axios.delete = originalDelete;
+  }
+});
+
 test('already-missing Facebook reply counts as success, but a missing permission keeps the log', async () => {
   const pageId = 'delete-error-page';
   await preparePageToken(pageId);
@@ -206,51 +251,6 @@ test('already-missing Facebook reply counts as success, but a missing permission
     commentId: 'customer-comment-2',
     replyCommentId: 'deleted-reply',
     status: 'done'
-  });
-
-  test('hiding a customer comment is restricted to admin and manager roles', async () => {
-    const pageId = 'hide-permission-page';
-    await preparePageToken(pageId);
-    const id = await service.addLog(pageId, { commentId: 'customer-comment-hide', status: 'done' });
-    await assert.rejects(service.deleteLog(pageId, id, 'hide_comment', 'member'), /admin hoặc manager/);
-    const remaining = await core.exec('SELECT id FROM dbo.CommentAiLogs WHERE id=@id', [['id', sql.Int, id]]);
-    assert.equal(remaining.recordset.length, 1);
-  });
-
-  test('manager can hide the customer comment with the Facebook is_hidden action', async () => {
-    const pageId = 'hide-comment-page';
-    await preparePageToken(pageId);
-    const id = await service.addLog(pageId, { commentId: 'customer-comment-to-hide', status: 'done' });
-    const originalPost = axios.post;
-    axios.post = async (url, data) => {
-      assert.match(url, /customer-comment-to-hide$/);
-      assert.equal(data.is_hidden, true);
-      assert.equal(data.access_token, 'test-page-token');
-      return { data: { success: true } };
-    };
-    try {
-      assert.equal(await service.deleteLog(pageId, id, 'hide_comment', 'manager'), true);
-    } finally {
-      axios.post = originalPost;
-    }
-  });
-
-  test('bulk deletion processes all selected rows through the requested Facebook action', async () => {
-    const pageId = 'bulk-delete-page';
-    await preparePageToken(pageId);
-    const ids = await Promise.all(['reply-bulk-1', 'reply-bulk-2'].map((replyCommentId, index) => service.addLog(pageId, {
-      commentId: `customer-bulk-${index}`,
-      replyCommentId,
-      status: 'done'
-    })));
-    const originalDelete = axios.delete;
-    axios.delete = async () => ({ data: { success: true } });
-    try {
-      const result = await service.deleteLogs(pageId, ids, 'reply', 'member');
-      assert.deepEqual(result, { deleted: ids, failed: [] });
-    } finally {
-      axios.delete = originalDelete;
-    }
   });
   const permissionId = await service.addLog(pageId, {
     commentId: 'customer-comment-3',

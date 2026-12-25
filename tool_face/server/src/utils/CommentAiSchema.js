@@ -138,6 +138,8 @@ const STATEMENTS = [
        reason nvarchar(max) NULL,
        source varchar(20) NULL,
        name_source varchar(20) NULL,
+       attempts int NOT NULL DEFAULT 0,
+       retryable bit NULL,
        processed_at datetime2 NOT NULL DEFAULT SYSUTCDATETIME(),
        CONSTRAINT PK_CommentAiProcessedComments PRIMARY KEY (page_id, comment_id)
      );
@@ -145,7 +147,11 @@ const STATEMENTS = [
    IF COL_LENGTH(N'dbo.CommentAiProcessedComments', N'source') IS NULL
      ALTER TABLE dbo.CommentAiProcessedComments ADD source varchar(20) NULL;
    IF COL_LENGTH(N'dbo.CommentAiProcessedComments', N'name_source') IS NULL
-     ALTER TABLE dbo.CommentAiProcessedComments ADD name_source varchar(20) NULL;`,
+     ALTER TABLE dbo.CommentAiProcessedComments ADD name_source varchar(20) NULL;
+   IF COL_LENGTH(N'dbo.CommentAiProcessedComments', N'attempts') IS NULL
+     ALTER TABLE dbo.CommentAiProcessedComments ADD attempts int NOT NULL DEFAULT 0;
+   IF COL_LENGTH(N'dbo.CommentAiProcessedComments', N'retryable') IS NULL
+     ALTER TABLE dbo.CommentAiProcessedComments ADD retryable bit NULL;`,
   `IF OBJECT_ID(N'dbo.CommentAiNameCache', N'U') IS NULL
    BEGIN
      CREATE TABLE dbo.CommentAiNameCache (
@@ -306,6 +312,8 @@ const SQLITE_STATEMENTS = [
     reason TEXT,
     source TEXT,
     name_source TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    retryable INTEGER,
     processed_at TEXT NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (page_id, comment_id)
   )`,
@@ -397,6 +405,12 @@ async function ensureCommentAiSchema() {
           if (!existingColumns.has(column)) {
             await pool.request().query(`ALTER TABLE CommentAiProcessedComments ADD COLUMN ${column} TEXT`);
           }
+        }
+        if (!existingColumns.has('attempts')) {
+          await pool.request().query('ALTER TABLE CommentAiProcessedComments ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0');
+        }
+        if (!existingColumns.has('retryable')) {
+          await pool.request().query('ALTER TABLE CommentAiProcessedComments ADD COLUMN retryable INTEGER');
         }
         await pool.request().query(`
           UPDATE CommentAiLogs

@@ -112,12 +112,14 @@ test('Tiêu chí validate guided facts: thiếu số điện thoại, giá hoặ
   assert.equal(validateGuidedFacts(originalTemplate, badAiReplyNoLink), false);
 });
 
-test('Tiêu chí 3: Bình luận ".", "👍", "1", "ib", spam đều được trả lời qua AI, không bị skip too_short hay spam', async () => {
-  const shortInputs = ['.', '👍', '1', 'ib', 'quảng cáo vay tiền nhanh'];
+test('Tiêu chí 3: Bình luận ".", "👍", "1", "ib" được trả lời qua AI (không bị bỏ qua vì quá ngắn); spam thì không trả lời công khai', async () => {
+  const shortInputs = ['.', '👍', '1', 'ib'];
   const originalCallAi = core.callAi;
   core.callAi = async (messages) => {
-    // Giả lập AI trả về sentiment spam hoặc neutral kèm reply
-    return JSON.stringify({ sentiment: 'spam', template_id: null, reply: 'Chào bạn, shop có thể giúp gì cho bạn ạ?' });
+    const comment = messages[messages.length - 1].content;
+    return /vay tiền/.test(comment)
+      ? JSON.stringify({ sentiment: 'spam', template_id: null, reply: '' })
+      : JSON.stringify({ sentiment: 'neutral', template_id: null, reply: 'Chào bạn, shop có thể giúp gì cho bạn ạ?' });
   };
 
   try {
@@ -126,6 +128,10 @@ test('Tiêu chí 3: Bình luận ".", "👍", "1", "ib", spam đều được tr
       assert.equal(result.skip, undefined, `Bình luận "${text}" không được bị skip`);
       assert.equal(result.reply, 'Chào bạn, shop có thể giúp gì cho bạn ạ?');
     }
+    // Quảng cáo / lừa đảo: trả lời công khai từ Page sẽ đẩy bình luận rác lên, nên bỏ qua
+    const spam = await generateReply('quảng cáo vay tiền nhanh lãi 0%', { aiEnabled: true, vars: {} }, [], 'Khách');
+    assert.equal(spam.skip, true);
+    assert.equal(spam.sentiment, 'spam');
   } finally {
     core.callAi = originalCallAi;
   }

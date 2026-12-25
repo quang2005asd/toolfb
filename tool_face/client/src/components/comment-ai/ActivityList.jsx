@@ -11,6 +11,7 @@ const REASON = {
   reply_disabled: 'Đang tắt trả lời, bỏ qua',
   ai_disabled: 'Đang tắt trả lời, bỏ qua',
   too_short: 'Bình luận quá ngắn, bỏ qua',
+  empty_comment: 'Bình luận chỉ có ảnh hoặc nhãn dán, bỏ qua',
   unknown_sender: 'Không xác định được người gửi, bỏ qua để tránh trả lời nhầm',
   profanity_skipped: 'Bình luận tục tĩu, không tự trả lời — chủ Page tự xử lý',
   profanity_hidden: 'Bình luận tục tĩu, đã ẩn trên Facebook',
@@ -62,13 +63,13 @@ export default function ActivityList({ pageId, onLoaded }) {
 
   useEffect(() => { load(); }, [load]);
 
-  // Tab đang mở: tự động quét Facebook mỗi 12 giây (dừng khi tab ẩn)
+  // Tab đang mở: tự động quét Facebook mỗi 30 giây (dừng khi tab ẩn; máy chủ giới hạn 1 lần / 20 giây cho mỗi Page)
   useEffect(() => {
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         commentAiApi.scan(pageId).catch(() => {}).then(() => load());
       }
-    }, 12000);
+    }, 30000);
     return () => clearInterval(timer);
   }, [pageId, load]);
 
@@ -190,7 +191,7 @@ export default function ActivityList({ pageId, onLoaded }) {
             <div className="panel-body" style={{ display: 'grid', gap: 12 }}>
               <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
                 <input type="radio" name="comment-ai-delete-action" value="reply" checked={deleteAction === 'reply'} onChange={() => setDeleteAction('reply')} />
-                <span><strong>Xóa phản hồi của Page trên Facebook</strong><small className="muted" style={{ display: 'block' }}>Mặc định được chọn. Không xóa bình luận gốc của khách.</small></span>
+                <span><strong>Xóa phản hồi của Page trên Facebook</strong><small className="muted" style={{ display: 'block' }}>Mặc định được chọn. Không xóa bình luận gốc của khách. Dòng chưa có phản hồi thì chỉ xóa trong tool.</small></span>
               </label>
               <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
                 <input type="radio" name="comment-ai-delete-action" value="hide_comment" checked={deleteAction === 'hide_comment'} onChange={() => setDeleteAction('hide_comment')} />

@@ -20,7 +20,7 @@ const SUBS = {
 };
 const MODES = [
   { id: 'off', title: 'Tắt', desc: 'Không tự trả lời. Bình luận vẫn được ghi lại.', patch: { aiEnabled: false, onlyTemplates: false } },
-  { id: 'tpl', title: 'Chỉ theo mẫu của tôi', desc: 'Khớp từ khóa thì trả lời bằng mẫu. Không bao giờ gọi AI.', patch: { aiEnabled: false, onlyTemplates: true } },
+  { id: 'tpl', title: 'Chỉ theo mẫu của tôi', desc: 'Khớp từ khóa thì trả lời bằng mẫu; mẫu không có từ khóa dùng cho bình luận còn lại. Không bao giờ gọi AI.', patch: { aiEnabled: false, onlyTemplates: true } },
   { id: 'ai', title: 'AI tự trả lời', desc: 'Ưu tiên mẫu. Không có mẫu thì AI soạn câu trả lời.', patch: { aiEnabled: true, onlyTemplates: false } }
 ];
 const modeOf = (s) => (s.aiEnabled ? 'ai' : s.onlyTemplates ? 'tpl' : 'off');

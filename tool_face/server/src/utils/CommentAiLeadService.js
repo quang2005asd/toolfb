@@ -8,7 +8,8 @@ const { sql, getPool } = require('../../config/db');
 const core = require('./CommentAiCore');
 const { generateReply, activeTemplates } = require('./CommentAiService');
 
-const { MAXT, PAGE, callAi, escapeLike, exec, fillTemplate, getPageSettings, normVi, normalizeRules, parseAiJson, savePageSettings, trunc, unresolvedVars } = core;
+const { MAXT, PAGE, escapeLike, exec, fillTemplate, getPageSettings, normVi, normalizeRules, parseAiJson, resolveTemplateVars, savePageSettings, trunc, unresolvedVars } = core;
+const callAi = (...args) => core.callAi(...args);
 
 const LEAD_CATS = ['buyer', 'seller', 'unknown'];
 const LEAD_STATUS = ['new', 'contacted', 'skipped'];
@@ -238,17 +239,20 @@ async function draftReply(pageId, id, templateId) {
   if (!lead) throw Object.assign(new Error('Không tìm thấy bài'), { status: 404 });
   const settings = await getPageSettings(pageId);
   const templates = await activeTemplates(pageId);
+  const pageRow = (await exec('SELECT TOP 1 page_name FROM dbo.FacebookPages WHERE page_id=@pageId', [PAGE(pageId)])).recordset[0];
+  const pageName = String(pageRow?.page_name || '');
   if (templateId) {
     const t = templates.find((x) => x.id === Number(templateId));
     if (!t) throw Object.assign(new Error('Mẫu không tồn tại, đang tắt hoặc chưa được duyệt'), { status: 404 });
-    const text = fillTemplate(t.content, 'bạn', settings.vars);
+    const text = fillTemplate(t.content, 'bạn', resolveTemplateVars(t.vars, settings.vars, pageName));
     const missing = unresolvedVars(text);
     if (missing.length) throw Object.assign(new Error(`Mẫu dùng biến chưa nhập: ${missing.join(', ')}`), { status: 400 });
     return { reply: text, template: t.name };
   }
-  const r = await generateReply(lead.content, settings, templates, 'bạn');
+  // Soạn thủ công cho team: luôn cho AI soạn, không phụ thuộc chế độ tự trả lời của Page; không áp dụng bỏ qua bình luận tiêu cực
+  const r = await generateReply(lead.content, { ...settings, aiEnabled: true, onlyTemplates: false, negativeAction: 'reply' }, templates, 'bạn', '', { pageName });
   if (r.skip) throw Object.assign(new Error(r.reason), { status: 400 });
-  return { reply: r.reply, template: r.template?.name || null };
+  return { reply: r.reply, template: r.template?.name || null, note: r.note || null };
 }
 
 module.exports = {

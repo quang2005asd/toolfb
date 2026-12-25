@@ -194,6 +194,7 @@ function TemplatesPanel({ pageId }) {
           {tryResult && (
             <div className="notice" style={{ marginTop: 10, whiteSpace: 'pre-wrap' }}>
               {tryResult.error || (tryResult.skipped ? `Sẽ bỏ qua: ${tryResult.reason}` : `${tryResult.template ? `Mẫu “${tryResult.template.name}” trả lời:` : 'AI trả lời:'}\n${tryResult.reply}`)}
+              {!tryResult.error && tryResult.note && <small className="muted" style={{ display: 'block', marginTop: 6 }}>{tryResult.note}</small>}
             </div>
           )}
           <small className="muted">Chỉ xem thử, không đăng lên Facebook.</small>

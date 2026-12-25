@@ -126,7 +126,8 @@ function mapSettings(pageId, row) {
     requireApproval: Boolean(row?.require_approval),
     onlyTemplates: Boolean(row?.only_templates),
     tone: row?.tone ?? DEFAULT_TONE,
-    toneConfigured: Boolean(String(row?.tone || '').trim()),
+    // Giọng văn mặc định được lưu kèm ở lần lưu đầu tiên không tính là "đã tùy chỉnh"
+    toneConfigured: Boolean(String(row?.tone || '').trim()) && String(row?.tone).trim() !== DEFAULT_TONE,
     shop: row?.shop_info || '',
     vars: cleanVars(parseJson(row?.vars_json, {})),
     facebookSources: parseJson(row?.facebook_sources_json, {}),

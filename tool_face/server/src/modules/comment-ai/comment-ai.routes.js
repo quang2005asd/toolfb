@@ -112,7 +112,7 @@ router.put('/settings', handle('Settings Save', async (req, res) => {
       await service.subscribePage(req.pageId);
       webhookNote = 'Đã đăng ký webhook cho Fanpage.';
     } catch (error) {
-      webhookNote = `Chưa đăng ký được webhook (${errorText(error)}). Tool vẫn quét bình luận mới mỗi 2 phút.`;
+      webhookNote = `Chưa đăng ký được webhook (${errorText(error)}). Tool vẫn quét bình luận mới mỗi ${service.POLL_INTERVAL_SECONDS} giây.`;
     }
   }
   const { leadRules, pollSince, ...settings } = s;
@@ -122,9 +122,10 @@ router.put('/settings', handle('Settings Save', async (req, res) => {
 router.post('/settings/facebook-refresh', handle('Facebook Info Refresh', async (req, res) => {
   const result = await service.refreshFacebookPageInfo(req.pageId);
   const missing = ['sdt_shop'].filter((key) => !result.settings.vars[key]);
+  const { leadRules, pollSince, ...settings } = result.settings;
   res.json({
     success: true,
-    settings: result.settings,
+    settings,
     availableFields: result.availableFields,
     warning: missing.length ? 'Chưa có SĐT, AI sẽ mời khách nhắn tin thay vì đưa số' : null,
     message: 'Đã lấy lại thông tin Facebook. Dữ liệu người dùng đã nhập không bị ghi đè.'
@@ -136,8 +137,9 @@ router.post('/subscribe', handle('Subscribe', async (req, res) => {
   res.json({ success: true, message: 'Đã đăng ký webhook cho Fanpage.' });
 }));
 
+// Quét ngay (nút "Làm mới" và trang Hoạt động tự quét): mỗi Page tối đa 1 lần / 20 giây để tránh bị Facebook giới hạn
 router.post('/scan', handle('Scan', async (req, res) => {
-  const result = await service.pollPage(req.pageId);
+  const result = await service.pollPage(req.pageId, { manual: true });
   res.json({ success: true, count: result?.count || 0, skipped: Boolean(result?.skipped), reason: result?.reason || null });
 }));
 
