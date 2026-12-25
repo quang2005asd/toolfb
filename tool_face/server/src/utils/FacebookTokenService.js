@@ -13,6 +13,7 @@ const {
   decryptToken,
   encryptToken,
   ensureSchema,
+  fetchManagedPages,
   saveFacebookUser,
   setExcludedPageIds,
   syncFacebookPages
@@ -676,10 +677,11 @@ async function renewAccount(row, { force = false, refreshPages = false } = {}) {
   const invalidPages = await countAccountPages(row.app_user_id, row.fb_user_id, true);
   if (exchanged || invalidPages > 0 || refreshPages) {
     const existing = await countAccountPages(row.app_user_id, row.fb_user_id);
-    const check = await axios.get(`${GRAPH}/me/accounts`, { params: { fields: 'id', limit: 100, access_token: token }, timeout: 15000 })
+    const check = await fetchManagedPages(token, 'id')
+      .then((pages) => ({ pages }))
       .catch((error) => ({ error }));
     // Không xóa danh sách Fanpage nếu Facebook tạm trả danh sách rỗng / lỗi
-    if (!check.error && (check.data?.data?.length || existing === 0)) {
+    if (!check.error && (check.pages.length || existing === 0)) {
       await syncFacebookPages(row.app_user_id, token, { id: row.fb_user_id, name: row.fb_name, avatar: row.fb_avatar });
     } else if (exchanged) {
       const pool = await getPool();
@@ -752,17 +754,8 @@ async function findAccountRow(appUserId, fbUserId) {
 // Mọi Fanpage nick đang quản lý (đọc trực tiếp từ Facebook) kèm trạng thái đã thêm vào tool hay chưa
 async function listAccountPages(appUserId, fbUserId) {
   const { row, token } = await findAccountRow(appUserId, fbUserId);
-  const live = [];
-  let nextUrl = `${GRAPH}/me/accounts`;
-  let firstPage = true;
-  while (nextUrl && live.length < 1000) {
-    const response = await axios.get(nextUrl, firstPage
-      ? { params: { fields: 'id,name,category,picture.width(80).height(80)', limit: 100, access_token: token }, timeout: 20000 }
-      : { timeout: 20000 });
-    firstPage = false;
-    live.push(...(response.data?.data || []));
-    nextUrl = response.data?.paging?.next || null;
-  }
+  // Gồm cả Page thuộc doanh nghiệp (Meta Business) khi token có quyền business_management
+  const live = await fetchManagedPages(token, 'id,name,category,picture.width(80).height(80)');
   const pool = await getPool();
   const saved = await pool.request()
     .input('appUserId', sql.VarChar(64), String(appUserId))

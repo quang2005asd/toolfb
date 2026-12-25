@@ -165,6 +165,64 @@ async function getStoredUserAccessToken(userId) {
   return encrypted ? decryptToken(encrypted) : null;
 }
 
+const MAX_PAGES = 1000;
+
+// Đọc hết một danh sách Graph API có phân trang (paging.next)
+async function fetchAllGraphItems(url, params) {
+  const items = [];
+  let nextUrl = url;
+  let firstPage = true;
+  while (nextUrl && items.length < MAX_PAGES) {
+    const response = await axios.get(nextUrl, firstPage ? { params, timeout: 20000 } : { timeout: 20000 });
+    firstPage = false;
+    items.push(...(response.data?.data || []));
+    nextUrl = response.data?.paging?.next || null;
+  }
+  return { items, truncated: Boolean(nextUrl) };
+}
+
+// Mọi Fanpage nick Facebook quản lý được:
+// - me/accounts: Page nick có vai trò trực tiếp;
+// - me/businesses → owned_pages / client_pages: Page do doanh nghiệp (Meta Business) sở hữu hoặc được chia sẻ, mà
+//   me/accounts không trả về. Cần quyền business_management; token không có quyền này thì bỏ qua, giữ kết quả me/accounts.
+// "tasks" chỉ có ở me/accounts; Page lấy qua doanh nghiệp không có tasks (tool coi như đủ quyền, Facebook vẫn tự chặn
+// thao tác mà vai trò không cho).
+async function fetchManagedPages(accessToken, fields) {
+  const version = process.env.FB_GRAPH_VERSION || 'v19.0';
+  const base = `https://graph.facebook.com/${version}`;
+  const direct = await fetchAllGraphItems(`${base}/me/accounts`, { fields, limit: 100, access_token: accessToken });
+  if (direct.truncated) throw new Error('Too many Facebook Pages to synchronize in one request.');
+  const pages = new Map(direct.items.filter((page) => page.id).map((page) => [String(page.id), page]));
+
+  let businesses = [];
+  try {
+    businesses = (await fetchAllGraphItems(`${base}/me/businesses`, { fields: 'id,name', limit: 100, access_token: accessToken })).items;
+  } catch {
+    return [...pages.values()];
+  }
+
+  const businessFields = fields.split(',').map((field) => field.trim()).filter((field) => field && field !== 'tasks').join(',');
+  for (const business of businesses) {
+    if (!business?.id) continue;
+    for (const edge of ['owned_pages', 'client_pages']) {
+      try {
+        const { items } = await fetchAllGraphItems(`${base}/${business.id}/${edge}`, { fields: businessFields, limit: 100, access_token: accessToken });
+        for (const page of items) {
+          if (!page?.id) continue;
+          const key = String(page.id);
+          const known = pages.get(key);
+          if (!known) pages.set(key, page);
+          else if (!known.access_token && page.access_token) pages.set(key, { ...known, access_token: page.access_token });
+        }
+      } catch (error) {
+        console.warn(`[fetchManagedPages] Bỏ qua ${edge} của doanh nghiệp ${business.id}:`, error.response?.data?.error?.message || error.message);
+      }
+      if (pages.size >= MAX_PAGES) throw new Error('Too many Facebook Pages to synchronize in one request.');
+    }
+  }
+  return [...pages.values()];
+}
+
 async function syncFacebookPages(userId, accessToken, fbAccountInfo = null) {
   await ensureSchema();
   const version = process.env.FB_GRAPH_VERSION || 'v19.0';
@@ -213,21 +271,8 @@ async function syncFacebookPages(userId, accessToken, fbAccountInfo = null) {
     }
   }
 
-  // Tải danh sách Pages của Nick Facebook này
-  let nextUrl = `https://graph.facebook.com/${version}/me/accounts`;
-  let firstPage = true;
-  const pages = [];
-
-  while (nextUrl && pages.length < 1000) {
-    const response = await axios.get(nextUrl, firstPage ? {
-      params: { fields: 'id,name,category,link,access_token,tasks', limit: 100, access_token: accessToken },
-      timeout: 20000
-    } : { timeout: 20000 });
-    firstPage = false;
-    pages.push(...(response.data.data || []));
-    nextUrl = response.data.paging?.next || null;
-  }
-  if (nextUrl) throw new Error('Too many Facebook Pages to synchronize in one request.');
+  // Tải danh sách Pages của Nick Facebook này (kể cả Page thuộc doanh nghiệp)
+  const pages = await fetchManagedPages(accessToken, 'id,name,category,link,access_token,tasks');
 
   // Fanpage người dùng đã bỏ chọn (hộp "Chọn Fanpage") không được thêm lại khi đồng bộ / gia hạn token
   const excluded = new Set(fbUser.id && fbUser.id !== 'unknown' ? await getExcludedPageIds(userId, fbUser.id) : []);
@@ -513,6 +558,7 @@ module.exports = {
   disconnectFbAccount,
   encryptToken,
   ensureSchema,
+  fetchManagedPages,
   getConnectedFbAccounts,
   getConnectedPages,
   getExcludedPageIds,
